@@ -1,0 +1,487 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+using namespace octo;
+using juce::String;
+
+static juce::File library()
+{
+    const auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);   // ~/Library on a Mac
+   #if JUCE_MAC
+    return f;
+   #else
+    return f.getChildFile ("AMFAS");
+   #endif
+}
+juce::File& Places::kits()  { static juce::File f = library().getChildFile ("Audio/Presets/AMFAS/Octo Punch"); return f; }
+juce::File& Places::crate() { static juce::File f = library().getChildFile ("Application Support/AMFAS/Octo Punch/crate.txt"); return f; }
+juce::File& Places::gridTheory()    // the same words as userProfileFolder() in Grid Theory
+{
+    static juce::File f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("AMFAS/Grid Theory/Instruments");
+    return f;
+}
+
+const std::array<const char*, kMacros>& OctoPunchProcessor::macroIds()
+{
+    static const std::array<const char*, kMacros> a { "punch", "squeeze", "ink", "dive", "pitch", "snip", "slop", "level" };
+    return a;
+}
+const juce::StringArray& OctoPunchProcessor::kitIds()
+{
+    static const juce::StringArray a { "level", "pan", "pitch", "start", "end", "attack", "decay", "tone", "peak", "drive", "crush", "velocity", "wander", "stumble", "reverse", "play", "overlap", "choke", "pick" };
+    return a;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout OctoPunchProcessor::layout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout out;
+    using Text = std::function<String (float)>;
+    const auto number = [] (const String& id, const String& name, NormalisableRange<float> range, float def, Text text)
+    {
+        return std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, range, def,
+            AudioParameterFloatAttributes().withStringFromValueFunction ([text] (float v, int) { return text (v); })
+                                           .withValueFromStringFunction ([] (const String& s) { return s.getFloatValue(); }));
+    };
+    const auto choice = [] (const String& id, const String& name, const StringArray& items, int def) { return std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, items, def); };
+    const auto yesNo  = [] (const String& id, const String& name, bool def, bool automatable = true) { return std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def, AudioParameterBoolAttributes().withAutomatable (automatable)); };
+    const Text percent = [] (float v) { return String (roundToInt (v)) + "%"; };
+    const Text db      = [] (float v) { return v <= -47.9f ? String ("Off") : String (v, 1) + " dB"; };
+    const Text semis   = [] (float v) { return (v > 0.005f ? "+" : "") + (std::abs (v - std::round (v)) < 0.005f ? String (juce::roundToInt (v)) : String (v, 2)) + " st"; };
+    const Text ms      = [] (float v) { return v < 1000 ? String (roundToInt (v)) + " ms" : String (v * 0.001f, 2) + " s"; };
+    NormalisableRange<float> decay (8.0f, 10000.0f,
+        [] (float a, float b, float x) { return a * std::pow (b / a, x); },
+        [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); });
+    NormalisableRange<float> loud (-48.0f, 12.0f, 0.1f, 2.2f);
+
+    for (int i = 0; i < kArms; ++i)
+    {
+        const auto& arm = arms()[(size_t) i];
+        const String label (arm.name);
+        const auto id = [i] (const char* s) { return armId (i, s); };
+        const auto name = [&label] (const char* s) { return label + " " + s; };
+        auto g = std::make_unique<AudioProcessorParameterGroup> ("arm" + String (i + 1), label, "|");
+        g->addChild (number (id ("level"), name ("Level"), loud, 0, db));
+        g->addChild (number (id ("pan"), name ("Pan"), { -100, 100, 1 }, 0, [] (float v) { return std::abs (v) < 0.5f ? String ("Centre") : String (roundToInt (std::abs (v))) + (v < 0 ? " L" : " R"); }));
+        g->addChild (number (id ("pitch"), name ("Pitch"), { -24, 24, 0.01f }, 0, semis));
+        g->addChild (number (id ("start"), name ("Start"), { 0, 100, 0.01f }, 0, [] (float v) { return String (v, 1) + "%"; }));
+        g->addChild (number (id ("end"), name ("End"), { 0, 100, 0.01f }, 100, [] (float v) { return String (v, 1) + "%"; }));
+        g->addChild (number (id ("attack"), name ("Attack"), { 0, 500, 0.1f, 0.35f }, 0, ms));
+        g->addChild (number (id ("decay"), name ("Decay"), decay, 10000, [ms] (float v) { return v > 9990 ? String ("Whole") : ms (v); }));
+        g->addChild (number (id ("tone"), name ("Tone"), { -100, 100, 0.1f }, 0, [] (float v) { return std::abs (v) < 0.5f ? String ("Flat") : String (roundToInt (std::abs (v))) + (v < 0 ? " dark" : " thin"); }));
+        g->addChild (number (id ("peak"), name ("Peak"), { 0, 100, 0.1f }, 0, percent));
+        g->addChild (number (id ("drive"), name ("Drive"), { 0, 100, 0.1f }, 0, percent));
+        g->addChild (number (id ("crush"), name ("Crush"), { 0, 100, 0.1f }, 0, percent));
+        g->addChild (number (id ("velocity"), name ("Velocity"), { 0, 100, 0.1f }, 80, percent));
+        g->addChild (number (id ("wander"), name ("Random Pitch"), { 0, 12, 0.01f, 0.5f }, 0, [] (float v) { return v < 0.005f ? String ("None") : String::fromUTF8 ("\xc2\xb1") + String (v, 1) + " st"; }));
+        g->addChild (number (id ("stumble"), name ("Random Start"), { 0, 100, 0.1f }, 0, percent));
+        g->addChild (yesNo (id ("reverse"), name ("Reverse"), false));
+        g->addChild (choice (id ("play"), name ("Play"), { "One shot", "While held", "Loop held" }, 0));
+        g->addChild (choice (id ("overlap"), name ("Overlap"), { "Cuts itself", "2 at once", "4 at once", "8 at once" }, 2));
+        g->addChild (choice (id ("choke"), name ("Choke Group"), { "None", "1", "2", "3", "4" }, i == 2 || i == 3 ? 1 : 0));
+        g->addChild (choice (id ("pick"), name ("Variations"), { "In turn", "Random", "By velocity" }, 0));
+        g->addChild (yesNo (id ("mute"), name ("Mute"), false));
+        g->addChild (yesNo (id ("solo"), name ("Solo"), false));
+        g->addChild (yesNo (id ("lock"), name ("Lock"), false, false));
+        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { id ("out"), 1 }, name ("Output"), StringArray { "Main mix", "Its own" }, 0, AudioParameterChoiceAttributes().withAutomatable (false)));
+        const auto noteText = [] (int v, int) { return noteName (v); };
+        g->addChild (std::make_unique<AudioParameterInt> (ParameterID { id ("note"), 1 }, name ("Note"), -1, 127, arm.note, AudioParameterIntAttributes().withStringFromValueFunction (noteText).withAutomatable (false)));
+        g->addChild (std::make_unique<AudioParameterInt> (ParameterID { id ("also"), 1 }, name ("Second Note"), -1, 127, arm.also, AudioParameterIntAttributes().withStringFromValueFunction (noteText).withAutomatable (false)));
+        out.add (std::move (g));
+    }
+    out.add (number ("punch", "Punch", { 0, 100, 0.1f }, 0, percent), number ("squeeze", "Squeeze", { 0, 100, 0.1f }, 0, percent),
+             number ("ink", "Ink", { 0, 100, 0.1f }, 0, percent), number ("dive", "Dive", { 0, 100, 0.1f }, 0, percent),
+             number ("pitch", "Kit Pitch", { -24, 24, 0.01f }, 0, semis), number ("snip", "Snip", { 0, 100, 0.1f }, 0, percent),
+             number ("slop", "Slop", { 0, 100, 0.1f }, 0, percent), number ("level", "Level", loud, 0, db));
+    StringArray colours; for (int i = 0; i < loopsab::kNumOutputStages; ++i) colours.add (i == 0 ? "Nothing" : loopsab::outputStageShortName (i));
+    out.add (choice ("through", "Played Through", colours, 0), yesNo ("limit", "Soft Limit", true));
+    StringArray channels { "Any" }; for (int i = 1; i <= 16; ++i) channels.add (String (i));
+    out.add (std::make_unique<AudioParameterChoice> (ParameterID { "channel", 1 }, "MIDI Channel", channels, 0, AudioParameterChoiceAttributes().withAutomatable (false)));
+    return out;
+}
+
+juce::AudioProcessor::BusesProperties OctoPunchProcessor::outputs()
+{
+    const auto stereo = juce::AudioChannelSet::stereo();
+    auto b = juce::AudioProcessor::BusesProperties().withOutput ("Main", stereo, true);
+    for (const auto& a : arms()) b = b.withOutput (a.name, stereo, false);
+    return b;
+}
+
+OctoPunchProcessor::OctoPunchProcessor() : AudioProcessor (outputs()), apvts (*this, nullptr, "OctoPunch", layout())
+{
+    for (int i = 0; i < kArms; ++i)
+    {
+        const auto at = [&] (const char* id) { auto* p = apvts.getRawParameterValue (armId (i, id)); jassert (p != nullptr); return p; };
+        raw[(size_t) i] = { at ("level"), at ("pan"), at ("pitch"), at ("start"), at ("end"), at ("attack"), at ("decay"), at ("tone"), at ("peak"), at ("drive"), at ("crush"), at ("velocity"), at ("wander"), at ("stumble"),
+                            at ("reverse"), at ("play"), at ("overlap"), at ("choke"), at ("pick"), at ("mute"), at ("solo"), at ("out"), at ("note"), at ("also") };
+    }
+    for (size_t k = 0; k < kMacros; ++k) { macro[k] = apvts.getParameter (macroIds()[k]); macroWas[k] = macro[k]->getValue(); }
+    through_ = apvts.getRawParameterValue ("through"); limit_ = apvts.getRawParameterValue ("limit"); channel_ = apvts.getRawParameterValue ("channel");
+
+    crateFolder_ = juce::File::isAbsolutePath (Places::crate().loadFileAsString().trim()) ? juce::File (Places::crate().loadFileAsString().trim()) : juce::File();
+    crate.onChange = [this]
+    {
+        soundsChanged++;
+        const int n = crate.size();
+        if (std::exchange (shuffleWhenReady, false) && n > 0) shuffle();
+        else say (n > 0 ? String (n) + " sounds in " + crate.folder().getFileName() + "." : "No sounds in " + crate.folder().getFileName() + ".");
+    };
+    apply (factoryKit (0), false);
+    startTimer (500);
+}
+OctoPunchProcessor::~OctoPunchProcessor() { stopTimer(); crate.onChange = nullptr; pool.removeAllJobs (true, 20000); }
+
+bool OctoPunchProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    if (! l.inputBuses.isEmpty() || l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()) return false;
+    for (int i = 1; i < l.outputBuses.size(); ++i)
+        if (const auto& b = l.outputBuses.getReference (i); ! b.isDisabled() && b != juce::AudioChannelSet::stereo()) return false;
+    return true;
+}
+void OctoPunchProcessor::prepareToPlay (double rate, int) { engine.prepare (rate); }
+
+Settings OctoPunchProcessor::read()
+{
+    Settings s;
+    const auto on = [] (const std::atomic<float>* p) { return p->load (std::memory_order_relaxed); };
+    const auto gain = [] (float db) { return db <= -47.9f ? 0.0f : juce::Decibels::decibelsToGain (db); };
+    bool anySolo = false;
+    for (const auto& r : raw) anySolo = anySolo || on (r.solo) > 0.5f;
+    for (size_t i = 0; i < kArms; ++i)
+    {
+        const auto& r = raw[i]; auto& a = s.arm[i];
+        a.level = gain (on (r.level)); a.pan = on (r.pan) * 0.01f; a.pitch = on (r.pitch); a.start = on (r.start) * 0.01f; a.end = on (r.end) * 0.01f;
+        a.attack = on (r.attack) * 0.001f; a.decay = on (r.decay) * 0.001f; a.tone = on (r.tone) * 0.01f; a.peak = on (r.peak) * 0.01f;
+        a.drive = on (r.drive) * 0.01f; a.crush = on (r.crush) * 0.01f; a.velocity = on (r.velocity) * 0.01f; a.wander = on (r.wander); a.stumble = on (r.stumble) * 0.01f;
+        a.reverse = on (r.reverse) > 0.5f; a.play = (Play) juce::roundToInt (on (r.play)); a.overlap = 1 << juce::roundToInt (on (r.overlap));
+        a.choke = juce::roundToInt (on (r.choke)); a.pick = (Pick) juce::roundToInt (on (r.pick));
+        a.silent = on (r.mute) > 0.5f || (anySolo && on (r.solo) < 0.5f); a.ownOut = on (r.out) > 0.5f;
+        a.note = juce::roundToInt (on (r.note)); a.also = juce::roundToInt (on (r.also));
+    }
+    std::array<float, kMacros> v;
+    for (size_t k = 0; k < kMacros; ++k)
+    {
+        // Whoever moved it last is in charge: the knob (or the host's automation), or a MIDI controller.
+        const float now = macro[k]->getValue();
+        if (now != macroWas[k]) { macroWas[k] = now; engine.cc[k].store (-1); }
+        v[k] = macroNow ((int) k);
+    }
+    auto& m = s.master;
+    m.punch = v[0] * 0.01f; m.squeeze = v[1] * 0.01f; m.ink = v[2] * 0.01f; m.dive = v[3] * 0.01f; m.pitch = v[4]; m.snip = v[5] * 0.01f; m.slop = v[6] * 0.01f; m.level = gain (v[7]);
+    m.through = juce::roundToInt (on (through_)); m.limit = on (limit_) > 0.5f; m.channel = juce::roundToInt (on (channel_));
+    return s;
+}
+float OctoPunchProcessor::macroNow (int k) const
+{
+    const float c = engine.cc[(size_t) k].load(); const auto* p = macro[(size_t) k];
+    return p->convertFrom0to1 (c >= 0 ? c : p->getValue());
+}
+
+void OctoPunchProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    const juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    if (n == 0 || buffer.getNumChannels() < 2) { midi.clear(); return; }
+    std::array<std::array<float*, 2>, kArms> own {};
+    for (int i = 0; i < kArms; ++i)
+        if (const auto* bus = getBus (false, i + 1); bus != nullptr && bus->isEnabled())
+            for (int c = 0; c < 2; ++c)
+                if (const int ch = getChannelIndexInProcessBlockBuffer (false, i + 1, c); ch < buffer.getNumChannels()) own[(size_t) i][(size_t) c] = buffer.getWritePointer (ch);
+    engine.process (midi, buffer.getWritePointer (0), buffer.getWritePointer (1), own, n, read());
+    midi.clear();
+}
+
+void OctoPunchProcessor::set (const String& id, float plain)
+{
+    auto* p = apvts.getParameter (id); jassert (p != nullptr);
+    const float v = p->convertTo0to1 (p->getNormalisableRange().getRange().clipValue (plain));
+    if (std::abs (p->getValue() - v) > 1e-6f) { p->beginChangeGesture(); p->setValueNotifyingHost (v); p->endChangeGesture(); }
+}
+
+// ---------- sounds ----------
+void OctoPunchProcessor::work (std::function<std::function<void()> ()> job)
+{
+    juce::WeakReference<OctoPunchProcessor> me (this);
+    pool.addJob ([me, job]
+    {
+        auto then = job();
+        juce::MessageManager::callAsync ([me, then] { if (me != nullptr) then(); });
+    });
+}
+
+void OctoPunchProcessor::setTakes (int arm, Takes::Ptr t, bool wholeThing)
+{
+    engine.shelf.put (arm, t != nullptr && ! t->list.isEmpty() ? t : Takes::Ptr());
+    if (wholeThing) { set (arm, "start", 0); set (arm, "end", 100); }
+    soundsChanged++;
+}
+
+void OctoPunchProcessor::load (int arm, const juce::Array<juce::File>& files, bool alongside)
+{
+    if (files.isEmpty()) return;
+    remember();
+    const int ticket = ++asked[(size_t) arm];
+    work ([this, arm, files, alongside, ticket]() -> std::function<void()>
+    {
+        juce::ReferenceCountedArray<Sample> got; String why;
+        for (const auto& f : files) if (got.size() < kMaxTakes) if (auto s = Sample::fromFile (f, why)) got.add (s);
+        return [this, arm, got, why, alongside, ticket]
+        {
+            if (why.isNotEmpty()) say (why);
+            if (got.isEmpty() || (! alongside && asked[(size_t) arm] != ticket)) return;
+            Takes::Ptr t = new Takes; int extra = 0;
+            if (alongside) if (const auto old = takes (arm)) t->list = old->list;
+            for (auto* s : got) if (t->list.size() < kMaxTakes) t->list.add (s); else ++extra;
+            const bool first = ! alongside || t->list.size() == got.size();
+            setTakes (arm, t, first);
+            if (extra > 0) say ("Eight variations is all an arm can hold.");
+            else if (why.isEmpty()) say (String (arms()[(size_t) arm].name) + ": " + got.getLast()->name);
+        };
+    });
+}
+
+void OctoPunchProcessor::loadHeap (const juce::Array<juce::File>& dropped)
+{
+    for (const auto& f : dropped) if (f.getFileName().endsWithIgnoreCase (".zip")) { loadKitFile (f); return; }
+    if (dropped.size() == 1 && dropped[0].isDirectory()) { openCrate (dropped[0]); shuffleWhenReady = true; return; }
+    juce::Array<juce::File> files;
+    for (const auto& f : dropped) if (! f.isDirectory() && Sample::looksReadable (f)) files.add (f);
+    if (files.isEmpty()) { say ("Nothing there I can play."); return; }
+    remember();
+    const auto dealt = dealOut (files);
+    for (auto& a : asked) ++a;
+    const auto ticket = asked;
+    work ([this, dealt, ticket]() -> std::function<void()>
+    {
+        std::array<Takes::Ptr, kArms> got; String why; int n = 0;
+        for (size_t i = 0; i < kArms; ++i) for (const auto& f : dealt[i]) if (auto s = Sample::fromFile (f, why)) { if (got[i] == nullptr) got[i] = new Takes; got[i]->list.add (s); ++n; }
+        return [this, got, ticket, why, n]
+        {
+            for (int i = 0; i < kArms; ++i) if (got[(size_t) i] != nullptr && asked[(size_t) i] == ticket[(size_t) i]) setTakes (i, got[(size_t) i], true);
+            say (why.isNotEmpty() ? why : String (n) + (n == 1 ? " sound" : " sounds") + ", handed out.");
+        };
+    });
+}
+
+void OctoPunchProcessor::removeTake (int arm, int take)
+{
+    const auto old = takes (arm);
+    if (old == nullptr) return;
+    remember();
+    ++asked[(size_t) arm];
+    Takes::Ptr t;
+    if (take >= 0) { t = new Takes; t->list = old->list; t->list.remove (take); }
+    setTakes (arm, t, t == nullptr || t->list.isEmpty());
+}
+
+// ---------- kits ----------
+Kit OctoPunchProcessor::collect() const
+{
+    Kit k; k.name = kitName(); k.ours = true;
+    for (int i = 0; i < kArms; ++i)
+    {
+        auto& s = k.slots[(size_t) i];
+        s.takes = takes (i);
+        for (const auto& id : kitIds()) s.values[id] = value (i, id.toRawUTF8());
+    }
+    for (const auto* id : macroIds()) if (String (id) != "level") k.values[id] = value (String (id));
+    k.values["through"] = value (String ("through"));
+    return k;
+}
+
+void OctoPunchProcessor::apply (const Kit& k, bool respectLocks)
+{
+    const auto plain = [&] (const Values& v, const String& id, const String& param)
+    {
+        const auto* p = apvts.getParameter (param);
+        const auto it = v.find (id);
+        set (param, it != v.end() ? (float) it->second : p->convertFrom0to1 (p->getDefaultValue()));
+    };
+    for (int i = 0; i < kArms; ++i)
+    {
+        if (respectLocks && value (i, "lock") > 0.5f) continue;
+        ++asked[(size_t) i];
+        const auto& s = k.slots[(size_t) i];
+        setTakes (i, s.takes, false);
+        for (const auto& id : kitIds()) plain (s.values, id, armId (i, id));
+    }
+    if (k.ours) { for (const auto* id : macroIds()) if (String (id) != "level") plain (k.values, id, id); plain (k.values, "through", "through"); }
+    { const juce::ScopedLock sl (words); kitName_ = k.name; }
+    soundsChanged++;
+}
+
+juce::StringArray OctoPunchProcessor::savedKits() const
+{
+    juce::StringArray out;
+    for (const auto& f : Places::kits().findChildFiles (juce::File::findFiles, false, "*" + String (KitFile::kEnding))) out.add (f.getFileName().dropLastCharacters (String (KitFile::kEnding).length()));
+    out.sortNatural();
+    return out;
+}
+void OctoPunchProcessor::loadFactory (int index) { remember(); apply (factoryKit (index), true); }
+void OctoPunchProcessor::emptyKit() { remember(); Kit k; k.name = "Empty"; k.ours = true; apply (k, true); }
+
+void OctoPunchProcessor::loadKitFile (const juce::File& f)
+{
+    work ([this, f]() -> std::function<void()>
+    {
+        String why; juce::MemoryBlock b; std::shared_ptr<Kit> k;
+        if (f.getSize() > (juce::int64) 512 << 20 || ! f.loadFileAsData (b)) why = "Couldn't read " + f.getFileName() + ".";
+        else k = KitFile::read (b.getData(), b.getSize(), false, why);
+        if (k != nullptr && k->name.isEmpty()) k->name = f.getFileName().upToFirstOccurrenceOf (".", false, false);
+        return [this, k, why] { if (k == nullptr) { say (why); return; } remember(); apply (*k, true); say ("Playing " + k->name + "."); };
+    });
+}
+
+bool OctoPunchProcessor::saveKit (const juce::File& f, const String& name)
+{
+    auto k = collect(); k.name = name; String why; juce::MemoryBlock b;
+    if (! KitFile::write (k, false, b, why)) { say (why); return false; }
+    f.getParentDirectory().createDirectory();
+    if (! f.replaceWithData (b.getData(), b.getSize())) { say ("Couldn't save " + f.getFileName() + "."); return false; }
+    { const juce::ScopedLock sl (words); kitName_ = name; }
+    soundsChanged++;
+    say ("Saved " + name + ".");
+    return true;
+}
+
+void OctoPunchProcessor::remember()
+{
+    Moment m; m.name = kitName();
+    for (int i = 0; i < kArms; ++i) { m.takes[(size_t) i] = takes (i); for (const auto& id : kitIds()) { const auto full = armId (i, id); m.values[full] = value (full); } }
+    for (const auto* id : macroIds()) m.values[id] = value (String (id));
+    m.values["through"] = value (String ("through"));
+    if (! moments.empty() && moments.back().takes == m.takes && moments.back().values == m.values) return;
+    moments.push_back (std::move (m));
+    if (moments.size() > 30) moments.erase (moments.begin());
+}
+bool OctoPunchProcessor::goBack()
+{
+    if (moments.empty()) return false;
+    const auto m = moments.back(); moments.pop_back();
+    for (auto& a : asked) ++a;
+    for (int i = 0; i < kArms; ++i) setTakes (i, m.takes[(size_t) i], false);
+    for (const auto& [id, v] : m.values) set (id, v);
+    { const juce::ScopedLock sl (words); kitName_ = m.name; }
+    soundsChanged++;
+    return true;
+}
+
+// ---------- the crate ----------
+juce::File OctoPunchProcessor::crateFolder() const { return crate.folder() != juce::File() ? crate.folder() : crateFolder_; }
+void OctoPunchProcessor::openCrate (const juce::File& f)
+{
+    crateFolder_ = f;
+    Places::crate().getParentDirectory().createDirectory();
+    Places::crate().replaceWithText (f.getFullPathName());
+    say ("Digging through " + f.getFileName() + "...");
+    crate.open (f);
+}
+
+void OctoPunchProcessor::shuffle (int only)
+{
+    if (crate.folder() == juce::File() && crateFolder_.isDirectory()) { openCrate (crateFolder_); shuffleWhenReady = only < 0; return; }
+    if (crate.digging()) { shuffleWhenReady = shuffleWhenReady || only < 0; return; }
+    if (crate.size() == 0) { say ("Choose a folder of samples first."); return; }
+
+    std::array<juce::Array<juce::File>, kArms> picks; std::array<juce::int64, kArms> seeds {}; bool anyone = false;
+    for (int i = 0; i < kArms; ++i)
+    {
+        if (only >= 0 ? i != only : value (i, "lock") > 0.5f) continue;
+        anyone = true; seeds[(size_t) i] = dice.nextInt64(); ++asked[(size_t) i];
+        for (int t = 0; t < 4; ++t) picks[(size_t) i].add (crate.pick (i, dice));      // spares, in case one can't be read
+    }
+    if (! anyone) { say ("Everybody is locked."); return; }
+    remember();
+    const auto ticket = asked;
+    work ([this, picks, seeds, ticket, only]() -> std::function<void()>
+    {
+        std::array<Sample::Ptr, kArms> got; String why;
+        for (size_t i = 0; i < kArms; ++i) for (const auto& f : picks[i]) if (got[i] == nullptr && f != juce::File()) got[i] = Sample::fromFile (f, why);
+        return [this, got, seeds, ticket, only]
+        {
+            for (int i = 0; i < kArms; ++i)
+            {
+                const auto s = got[(size_t) i];
+                if (s == nullptr || asked[(size_t) i] != ticket[(size_t) i]) continue;
+                Takes::Ptr t = new Takes; t->list.add (s);
+                setTakes (i, t, true);
+                if (s->seconds() > 1.8 && kindOf (juce::File (s->path)) == kLoop)     // it's a break: play one sixteenth of it
+                {
+                    juce::Random r (seeds[(size_t) i]); const int slice = r.nextInt (16);
+                    set (i, "start", (float) slice * 6.25f); set (i, "end", (float) (slice + 1) * 6.25f);
+                }
+            }
+            if (only < 0) { const juce::ScopedLock sl (words); kitName_ = "Lucky dip"; }
+            soundsChanged++;
+            say (only < 0 ? String ("New drums. UNDO if you hate them.") : String (arms()[(size_t) only].name) + ": " + (got[(size_t) only] != nullptr ? got[(size_t) only]->name : String ("nothing readable")));
+        };
+    });
+}
+
+// ---------- Grid Theory ----------
+String OctoPunchProcessor::gridTheoryProfile (const std::function<int (int, bool)>& note, int channel)
+{
+    static constexpr const char* names[] { "Kick", "Snare", "Hat", "Open", "Tom L", "Tom R", "FX", "Clap" };
+    static constexpr const char* macros[] { "Punch", "Squeeze", "Ink", "Dive", "Kit pitch", "Snip", "Slop", "Level" };
+    String s ("# Octo Punch, by Slop Factory. Written by the plugin: choose it in Grid Theory's instrument list.\nname = Octo Punch\n");
+    if (channel > 0) s << "channel = " << channel << "\n";
+    juce::Array<int> used; int count = 0;
+    for (const bool also : { false, true })
+        for (int i = 0; i < kArms; ++i)
+            if (const int n = note (i, also); n >= 0 && ! used.contains (n) && count < 16)
+            {
+                used.add (n); ++count;
+                s << "drum " << n << " = " << (also ? (n == 51 ? "Ride" : n == 49 ? "Crash" : String (names[i]) + " 2") : String (names[i])) << "\n";
+            }
+    for (int k = 0; k < kMacros; ++k) s << "cc " << (kFirstCc + k) << " = " << macros[k] << "\n";
+    return s;
+}
+juce::Result OctoPunchProcessor::tellGridTheory() const
+{
+    const auto text = gridTheoryProfile ([this] (int i, bool also) { return juce::roundToInt (value (i, also ? "also" : "note")); }, juce::roundToInt (value (String ("channel"))));
+    if (const auto r = Places::gridTheory().createDirectory(); r.failed()) return r;
+    return Places::gridTheory().getChildFile ("Octo Punch.txt").replaceWithText (text) ? juce::Result::ok() : juce::Result::fail ("Couldn't write Grid Theory's profile.");
+}
+void OctoPunchProcessor::gridTheoryNotes()
+{
+    for (int i = 0; i < kArms; ++i) { set (i, "note", (float) arms()[(size_t) i].note); set (i, "also", (float) arms()[(size_t) i].also); }
+}
+
+void OctoPunchProcessor::say (const String& s) { { const juce::ScopedLock sl (words); news_ = s; } newsCount++; }
+
+// ---------- the project ----------
+void OctoPunchProcessor::getStateInformation (juce::MemoryBlock& out)
+{
+    auto k = collect();
+    auto* all = new juce::DynamicObject; const juce::var params (all);
+    for (auto* q : getParameters()) if (const auto* p = dynamic_cast<const juce::RangedAudioParameter*> (q)) all->setProperty (p->paramID, p->convertFrom0to1 (p->getValue()));
+    auto* o = new juce::DynamicObject; k.project = juce::var (o);
+    o->setProperty ("params", params); o->setProperty ("chosen", chosen.load()); o->setProperty ("shades", shades.load());
+    String why;
+    KitFile::write (k, true, out, why);
+}
+
+void OctoPunchProcessor::setStateInformation (const void* data, int size)
+{
+    String why;
+    const auto k = KitFile::read (data, (size_t) size, true, why);
+    if (k == nullptr || ! k->ours) return;
+    apply (*k, false);
+    const auto params = k->project["params"];
+    for (auto* q : getParameters())
+        if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (q))
+        {
+            const auto v = params[juce::Identifier (p->paramID)];
+            const bool number = v.isDouble() || v.isInt() || v.isInt64();
+            const float plain = number && std::isfinite ((double) v) ? (float) v : p->convertFrom0to1 (p->getDefaultValue());
+            p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().getRange().clipValue (plain)));
+        }
+    for (auto& c : engine.cc) c = -1;
+    chosen = juce::jlimit (0, kArms - 1, (int) k->project["chosen"]); shades = (bool) k->project["shades"];
+    juce::StringArray lost;
+    for (const auto& s : k->slots) if (s.takes != nullptr) for (auto* t : s.takes->list) if (t->missing()) lost.addIfNotAlreadyThere (t->name);
+    if (! lost.isEmpty()) say ("Missing: " + lost.joinIntoString (", "));
+}
+
+juce::AudioProcessorEditor* OctoPunchProcessor::createEditor() { return new OctoPunchEditor (*this); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new OctoPunchProcessor(); }

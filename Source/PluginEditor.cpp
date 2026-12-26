@@ -1,0 +1,492 @@
+#include "PluginEditor.h"
+using namespace look;
+using juce::String;
+
+static juce::RangedAudioParameter& param (OctoPunchProcessor& p, const String& id) { auto* q = p.apvts.getParameter (id); jassert (q != nullptr); return *q; }
+static String bare (const String& n) { const auto e = n.fromLastOccurrenceOf (".", false, false); return n.contains (".") && e.length() <= 4 ? n.upToLastOccurrenceOf (".", false, false) : n; }   // without the .wav
+static void smallCaps (juce::Graphics& g, const String& s, juce::Rectangle<int> r, juce::Justification j) { g.setColour (mustard); g.setFont (font (13, true)); g.drawText (s, r, j, false); }
+
+Knob::Knob (OctoPunchProcessor& p, const String& id, const String& l, const String& tip) : proc (p), label (l)
+{
+    addAndMakeVisible (slider);
+    slider.setTooltip (tip); slider.setTitle (l); slider.setWantsKeyboardFocus (true);
+    slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.22f, juce::MathConstants<float>::pi * 2.78f, true);
+    attach (id);
+}
+void Knob::attach (const String& id)
+{
+    attachment.reset();
+    auto& p = param (proc, id);
+    attachment = std::make_unique<juce::SliderParameterAttachment> (p, slider);
+    slider.setDoubleClickReturnValue (true, p.convertFrom0to1 (p.getDefaultValue()));
+    slider.updateText();
+}
+void Knob::tint (juce::Colour c) { slider.getProperties().set ("tint", (juce::int64) c.getARGB()); slider.repaint(); }
+void Knob::resized() { slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, getWidth(), 19); slider.setBounds (getLocalBounds().withTrimmedTop (17)); }
+void Knob::paint (juce::Graphics& g)
+{
+    smallCaps (g, label, getLocalBounds().removeFromTop (17), juce::Justification::centred);
+    if (ghost >= 0)
+    {
+        const auto a = slider.getBounds().withTrimmedBottom (19).toFloat(); const float r = juce::jmin (a.getWidth(), a.getHeight()) * 0.5f + 1, at = juce::MathConstants<float>::pi * (1.22f + 1.56f * ghost);
+        g.setColour (cream); g.fillEllipse (disc (a.getCentre().getPointOnCircumference (r, at), 4));
+    }
+}
+
+Picker::Picker (OctoPunchProcessor& p, const String& id, const String& l, const String& tip) : proc (p), label (l)
+{
+    box.addItemList (param (p, id).getAllValueStrings(), 1); box.setTooltip (tip); box.setTitle (l);
+    addAndMakeVisible (box); attach (id);
+}
+void Picker::attach (const String& id) { attachment.reset(); attachment = std::make_unique<juce::ComboBoxParameterAttachment> (param (proc, id), box); }
+void Picker::paint (juce::Graphics& g) { smallCaps (g, label, { 1, 0, getWidth(), 16 }, juce::Justification::centredLeft); }
+
+void MenuBox::showPopup()
+{
+    auto m = menu(); m.setLookAndFeel (&getLookAndFeel());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()), [safe = juce::Component::SafePointer<MenuBox> (this)] (int) { if (safe != nullptr) safe->hidePopup(); });
+}
+
+NotePicker::NotePicker (OctoPunchProcessor& p, bool second) : proc (p), also (second)
+{
+    addAndMakeVisible (box); box.setTitle (also ? "Second note" : "Note");
+    box.setTooltip (also ? "A second note that plays this arm too. The open hat takes Grid Theory's ride, and FX its crash." : "The MIDI note that plays this arm.");
+    box.menu = [this]
+    {
+        juce::PopupMenu m; const int now = juce::roundToInt (proc.value (id())), arm = proc.chosen; const auto& a = octo::arms()[(size_t) arm]; const int home = also ? a.also : a.note;
+        m.addItem ("Learn: play me a note", [this, arm] { learning = arm; proc.engine.lastNote = octo::kNoNote; });
+        m.addItem ("Grid Theory's: " + octo::noteName (home), true, now == home, [this, home] { proc.set (id(), (float) home); });
+        m.addItem ("None", true, now < 0, [this] { proc.set (id(), -1); });
+        m.addSeparator();
+        for (int o = 0; o * 12 < 128; ++o)
+        {
+            juce::PopupMenu sub; for (int n = o * 12; n < juce::jmin (128, o * 12 + 12); ++n) sub.addItem (octo::noteName (n), true, n == now, [this, n] { proc.set (id(), (float) n); });
+            m.addSubMenu ("Octave " + String (o - 2), sub, true, nullptr, now >= 0 && now / 12 == o);
+        }
+        return m;
+    };
+}
+void NotePicker::paint (juce::Graphics& g) { smallCaps (g, also ? "ALSO" : "NOTE", { 1, 0, getWidth(), 16 }, juce::Justification::centredLeft); }
+void NotePicker::show()
+{
+    if (learning >= 0 && learning != proc.chosen) learning = -1;
+    if (learning >= 0) if (const int n = proc.engine.lastNote.load(); n != octo::kNoNote) { learning = -1; proc.set (id(), (float) n); }
+    const auto s = learning >= 0 ? String ("Play it...") : octo::noteName (juce::roundToInt (proc.value (id())));
+    if (box.getText() != s) box.setText (s, juce::dontSendNotification);
+}
+
+Asker::Asker()
+{
+    setTitle ("Question"); setWantsKeyboardFocus (true); setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+    addChildComponent (field); addAndMakeVisible (yes); addAndMakeVisible (no);
+    field.setFont (font (18)); field.setTitle ("Name"); field.setInputRestrictions (60); field.setJustification (juce::Justification::centredLeft);
+    field.onTextChange = [this] { looked(); };
+    field.onReturnKey = [this] { looked(); if (yes.isEnabled()) yes.onClick(); };
+    field.onEscapeKey = [this] { close(); };
+    no.onClick = [this] { close(); };
+    yes.onClick = [this] { const auto d = done; const auto text = field.getText(); close(); if (d) d (text); };
+    setVisible (false);
+}
+void Asker::open (const juce::String& t, Done d)
+{
+    title_ = t; done = std::move (d); note = {}; look_ = nullptr;
+    yes.setEnabled (true); no.setVisible (true); field.setVisible (false);
+    setVisible (true); toFront (false); resized(); repaint();
+    if (isShowing()) grabKeyboardFocus();
+}
+void Asker::ask (const juce::String& t, const juce::String& button, Done d) { open (t, std::move (d)); yes.setButtonText (button); }
+void Asker::tell (const juce::String& t) { open (t, nullptr); yes.setButtonText ("OK"); no.setVisible (false); }
+void Asker::askName (const juce::String& t, const juce::String& start, Done d, std::function<std::pair<juce::String, juce::String> (const juce::String&)> look)
+{
+    open (t, std::move (d)); look_ = std::move (look);
+    field.setVisible (true); field.setText (start, juce::dontSendNotification); field.selectAll(); looked();
+    if (field.isShowing()) field.grabKeyboardFocus();
+}
+void Asker::looked()
+{
+    if (! look_) return;
+    const auto [words, button] = look_ (field.getText());
+    note = words; yes.setEnabled (button.isNotEmpty()); yes.setButtonText (button.isEmpty() ? "SAVE" : button); yes.setAlpha (button.isEmpty() ? 0.45f : 1.0f); repaint();
+}
+bool Asker::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::escapeKey) { close(); return true; }
+    if (k == juce::KeyPress::returnKey && yes.isEnabled()) { yes.onClick(); return true; }
+    return false;
+}
+void Asker::resized()
+{
+    auto c = card().reduced (22, 16);
+    auto buttons = c.removeFromBottom (32);
+    yes.setBounds (buttons.removeFromRight (104)); buttons.removeFromRight (10); no.setBounds (buttons.removeFromRight (104));
+    c.removeFromTop (34); field.setBounds (c.removeFromTop (32));
+}
+void Asker::paint (juce::Graphics& g)
+{
+    g.fillAll (ink.withAlpha (0.6f));
+    const auto c = card().toFloat();
+    g.setColour (cream); g.fillRoundedRectangle (c, 7); g.setColour (ink); g.drawRoundedRectangle (c, 7, 3);
+    auto t = card().reduced (22, 16);
+    g.setFont (font (19, true)); g.drawFittedText (title_, field.isVisible() ? t.removeFromTop (28) : t.withTrimmedBottom (40), juce::Justification::centredLeft, 3);
+    if (note.isNotEmpty()) { g.setColour (yes.isEnabled() && yes.getButtonText() == "SAVE" ? ink : red.darker (0.25f)); g.setFont (font (15)); g.drawFittedText (note, field.getBounds().translated (0, 34).withHeight (20), juce::Justification::centredLeft, 1); }
+}
+
+void Switch::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto r = getLocalBounds().toFloat().reduced (1); const bool on = getToggleState();
+    g.setColour (on ? lit : over || down ? juce::Colours::white : cream); g.fillRoundedRectangle (r, 4);
+    g.setColour (ink); g.drawRoundedRectangle (r, 4, hasKeyboardFocus (true) ? 2.5f : 1.5f);
+    if (face == "lock")
+    {
+        const auto c = r.getCentre(); juce::Path hoop; const float lift = on ? 0 : -2.5f;
+        hoop.startNewSubPath (c.x - 3.6f, c.y + 1); hoop.lineTo (c.x - 3.6f, c.y - 3 + lift); hoop.addCentredArc (c.x, c.y - 3 + lift, 3.6f, 4, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi); if (on) hoop.lineTo (c.x + 3.6f, c.y + 1);
+        g.strokePath (hoop, pen (2)); g.fillRoundedRectangle (c.x - 6, c.y - 0.5f, 12, 8.5f, 2);
+        return;
+    }
+    g.setColour (on && lit == red ? cream : ink); g.setFont (font (getHeight() > 24 ? 14.0f : 15.0f, true)); g.drawFittedText (face, getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.8f);
+}
+
+// ---------- cards ----------
+Card::Card (OctoPunchProcessor& p, int a) : proc (p), arm (a), levelAttachment (param (p, OctoPunchProcessor::armId (a, "level")), level)
+{
+    setTitle (octo::arms()[(size_t) a].name);
+    for (auto [s, id, tip] : { std::tuple { &mute, "mute", "Mute" }, { &solo, "solo", "Solo" }, { &lock, "lock", "Keep this arm as it is when SHUFFLE or another kit comes along" } })
+    { addAndMakeVisible (s); s->attach (param (p, OctoPunchProcessor::armId (a, id))); s->setTooltip (tip); }
+    addAndMakeVisible (level); level.setTitle ("Level"); level.setColour (juce::Slider::trackColourId, octo::armColour (a)); level.setColour (juce::Slider::backgroundColourId, ink); level.setColour (juce::Slider::thumbColourId, coral);
+    level.setPopupDisplayEnabled (true, true, nullptr); level.setDoubleClickReturnValue (true, 0); level.setSliderSnapsToMousePosition (false);
+}
+void Card::resized()
+{
+    auto r = getLocalBounds().reduced (8, 7); auto b = r.removeFromBottom (23);
+    for (auto* s : { &mute, &solo, &lock }) { s->setBounds (b.removeFromLeft (23)); b.removeFromLeft (3); }
+    level.setBounds (b.withTrimmedRight (-4));
+}
+void Card::look_()
+{
+    const auto t = proc.takes (arm); String s = t == nullptr ? String ("empty") : bare (t->list[0]->name);
+    if (t != nullptr && t->list.size() > 1) s = String (t->list.size()) + " x " + s;
+    if (t != nullptr && t->list[0]->missing()) s = "missing: " + t->list[0]->name;
+    const int n = juce::roundToInt (proc.value (arm, "note")); const String ns = n < 0 ? "-" : juce::MidiMessage::getMidiNoteName (n, true, true, 3);
+    const bool c = proc.chosen == arm; const float l = juce::jmin (1.0f, proc.engine.seen[(size_t) arm].loud.load());
+    if (s != sound || ns != notes || c != chosen || std::abs (l - glow) > 0.02f) { sound = s; notes = ns; chosen = c; glow = l; setTooltip (sound); repaint(); }
+}
+void Card::paint (juce::Graphics& g)
+{
+    const auto col = octo::armColour (arm); auto r = getLocalBounds().toFloat().reduced (2);
+    if (chosen) r = r.withBottom ((float) getHeight() + 8);
+    g.setColour (dropping ? mustard : chosen ? cream : panelLight); g.fillRoundedRectangle (r, 6);
+    g.setColour (ink); g.drawRoundedRectangle (r, 6, 2);
+    // the name, on the arm's colour, with how loud it is
+    const auto top = juce::Rectangle<float> (r.getX() + 5, r.getY() + 5, r.getWidth() - 10, 22);
+    g.setColour (col.interpolatedWith (juce::Colours::white, 0.35f * glow)); g.fillRoundedRectangle (top, 4); g.setColour (ink); g.drawRoundedRectangle (top, 4, 1.5f);
+    const auto words = col.getPerceivedBrightness() > 0.60f ? ink : juce::Colours::white;
+    g.setColour (words); g.setFont (font (16, true)); g.drawText (octo::arms()[(size_t) arm].name, top.reduced (7, 0), juce::Justification::centredLeft);
+    g.setFont (font (14, true)); g.drawText (notes, top.reduced (7, 0), juce::Justification::centredRight);
+    g.setColour (dropping || chosen ? ink : cream); g.setFont (font (15)); g.drawFittedText (dropping ? String ("drop it!") : sound, getLocalBounds().reduced (9, 0).withTop (32).withHeight (24), juce::Justification::centredLeft, 1, 0.8f);
+}
+void Card::mouseDown (const juce::MouseEvent& e)
+{
+    if (onChoose) onChoose (arm);
+    if (e.mods.isPopupMenu()) { if (onMenu) onMenu (arm); return; }
+    proc.engine.tap (arm, 0.85f);
+}
+static juce::Array<juce::File> asFiles (const juce::StringArray& s) { juce::Array<juce::File> f; for (auto& n : s) f.add (juce::File (n)); return f; }
+static bool anySound (const juce::Array<juce::File>& a) { return std::any_of (a.begin(), a.end(), [] (auto& f) { return ! f.isDirectory() && octo::Sample::looksReadable (f); }); }
+void Card::filesDropped (const juce::StringArray& s, int, int)
+{
+    dropping = false; repaint(); if (onChoose) onChoose (arm);
+    const auto f = asFiles (s); if (anySound (f)) proc.load (arm, f, false); else proc.loadHeap (f);
+}
+
+// ---------- the waveform ----------
+Wave::Wave (OctoPunchProcessor& p) : proc (p) { setTitle ("Sample"); }
+juce::Rectangle<int> Wave::chip (int i) const { return { i * 28, getHeight() - kChips, 27, kChips }; }
+int Wave::handleAt (juce::Point<int> p) const
+{
+    if (! picture().contains (p) || proc.takes (proc.chosen) == nullptr) return -1;
+    const float s = std::abs ((float) p.x - xOf (proc.value (proc.chosen, "start"))), e = std::abs ((float) p.x - xOf (proc.value (proc.chosen, "end")));
+    return juce::jmin (s, e) > 9 ? -1 : s < e ? 0 : 1;
+}
+void Wave::look_()
+{
+    const auto& s = proc.engine.seen[(size_t) proc.chosen.load()]; const auto t = proc.takes (proc.chosen); const int n = t == nullptr ? 0 : t->list.size();
+    if (const auto h = s.hits.load(); h != hitsWere) { hitsWere = h; if (holding < 0) shown = s.take.load(); }
+    shown = juce::jlimit (0, juce::jmax (0, n - 1), shown);
+    const float head = s.head.load(); if (head != headWas) { headWas = head; repaint(); }
+}
+void Wave::paint (juce::Graphics& g)
+{
+    const int arm = proc.chosen; const auto t = proc.takes (arm); const auto col = octo::armColour (arm);
+    const auto r = picture().toFloat().reduced (1);
+    g.setColour (dropping ? panelLight : ink); g.fillRoundedRectangle (r, 6);
+    if (t == nullptr) { g.setColour (cream); g.setFont (font (18, true)); g.drawFittedText ("Drop a sample here,\nor click to find one", picture().reduced (20), juce::Justification::centred, 2); g.setColour (mustard); g.drawRoundedRectangle (r, 6, 2); }
+    else
+    {
+        const octo::Sample::Ptr s = t->list[juce::jlimit (0, t->list.size() - 1, shown)];
+        const float from = xOf (proc.value (arm, "start")), to = xOf (proc.value (arm, "end")), mid = r.getCentreY() + 9, tall = r.getHeight() * 0.5f - 13;
+        const float a = juce::jmin (from, to), b = juce::jmax (from, to); const int n = (int) s->shape.size();
+        const auto bright = col.interpolatedWith (cream, 0.25f);
+        const bool back = proc.value (arm, "reverse") > 0.5f;
+        float hi = mid, lo = mid;
+        g.setColour (panelLight); g.fillRect (juce::Rectangle<float> (a, r.getY() + 2, b - a, r.getHeight() - 4));
+        for (int x = 8; x < picture().getWidth() - 8 && n > 0; ++x)
+        {
+            const auto v = s->shape[(size_t) juce::jlimit (0, n - 1, (int) ((float) (x - 8) / (float) (picture().getWidth() - 16) * (float) n))];
+            g.setColour ((float) x >= a && (float) x <= b ? bright : col.withAlpha (0.35f));
+            const float top = mid - juce::jlimit (-1.0f, 1.0f, v.getEnd()) * tall, bottom = mid - juce::jlimit (-1.0f, 1.0f, v.getStart()) * tall;
+            // each column reaches the one before it, so a slow wave is a line and not a row of dashes
+            const float t0 = juce::jmin (top, lo), b0 = juce::jmax (bottom, hi); hi = top; lo = bottom;
+            g.fillRect ((float) x, t0 - 0.5f, 1.0f, b0 - t0 + 1);
+        }
+        for (int k = 0; k < 2; ++k)
+        {
+            const float x = k == 0 ? from : to; g.setColour (mustard); g.fillRect (x - 1.25f, r.getY() + 2, 2.5f, r.getHeight() - 4);
+            juce::Path flag; const float d = k == 0 ? 1.0f : -1.0f; flag.addTriangle (x, r.getBottom() - 16, x + d * 13, r.getBottom() - 9, x, r.getBottom() - 2); g.fillPath (flag);
+        }
+        if (const float h = proc.engine.seen[(size_t) arm].head.load(); h >= 0) { g.setColour (juce::Colours::white); g.fillRect (xOf (h * 100) - 1, r.getY() + 2, 2.0f, r.getHeight() - 4); }
+        g.setFont (font (15, true)); g.setColour (cream);
+        g.drawFittedText (s->missing() ? "Missing: " + s->name : bare (s->name) + "   " + String (s->seconds(), s->seconds() < 10 ? 2 : 1) + " s" + (back ? "   backwards" : ""), picture().reduced (16, 5).removeFromTop (20).withTrimmedRight (30), juce::Justification::centredLeft, 1, 0.8f);
+        const auto x = bin().toFloat(); g.setColour (cream); g.fillRoundedRectangle (x, 4); g.setColour (red); g.drawLine (x.getX() + 7, x.getY() + 7, x.getRight() - 7, x.getBottom() - 7, 3); g.drawLine (x.getRight() - 7, x.getY() + 7, x.getX() + 7, x.getBottom() - 7, 3);
+        g.setColour (dropping ? mustard : ink); g.drawRoundedRectangle (r, 6, 2);
+    }
+    const int n = t == nullptr ? 0 : t->list.size();
+    for (int i = 0; i <= juce::jmin (n, octo::kMaxTakes - 1); ++i)
+    {
+        const auto c = chip (i).toFloat().reduced (1); const bool more = i == n;
+        g.setColour (more ? panelLight : i == shown ? mustard : cream); g.fillRoundedRectangle (c, 4); g.setColour (more ? cream : ink); g.drawRoundedRectangle (c, 4, 1.5f);
+        g.setFont (font (more ? 20.0f : 16.0f, true)); g.drawText (more ? String ("+") : String (i + 1), c, juce::Justification::centred);
+    }
+}
+String Wave::getTooltip()
+{
+    const auto p = getMouseXYRelative(); const auto t = proc.takes (proc.chosen); const int n = t == nullptr ? 0 : t->list.size();
+    if (n > 0 && bin().contains (p)) return "Take this one away";
+    if (n > 0 && n < octo::kMaxTakes && chip (n).contains (p)) return "Add a variation. They are played in turn, at random or by velocity.";
+    for (int i = 0; i < n; ++i) if (chip (i).contains (p)) return t->list[i]->name;
+    return {};
+}
+void Wave::mouseMove (const juce::MouseEvent& e) { setMouseCursor (handleAt (e.getPosition()) >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor); }
+void Wave::mouseDown (const juce::MouseEvent& e)
+{
+    const int arm = proc.chosen; const auto t = proc.takes (arm); const int n = t == nullptr ? 0 : t->list.size(); const auto p = e.getPosition();
+    if (n < octo::kMaxTakes && chip (n).contains (p)) { if (onBrowse) onBrowse (true); return; }
+    for (int i = 0; i < n; ++i) if (chip (i).contains (p)) { shown = i; proc.engine.tap (arm, 0.85f, i); repaint(); return; }
+    if (! picture().contains (p)) return;
+    if (n == 0) { if (onBrowse) onBrowse (false); return; }
+    if (bin().contains (p)) { proc.removeTake (arm, shown); return; }
+    holding = handleAt (p);
+    if (holding >= 0) { proc.remember(); param (proc, OctoPunchProcessor::armId (arm, holding == 0 ? "start" : "end")).beginChangeGesture(); mouseDrag (e); }
+    else proc.engine.tap (arm, 0.85f, shown);
+}
+void Wave::mouseDrag (const juce::MouseEvent& e)
+{
+    if (holding < 0) return;
+    const int arm = proc.chosen; const float at = juce::jlimit (0.0f, 100.0f, ((float) e.x - 8) / (float) (picture().getWidth() - 16) * 100);
+    auto& p = param (proc, OctoPunchProcessor::armId (arm, holding == 0 ? "start" : "end"));       // mouseDown has told the host already
+    p.setValueNotifyingHost (p.convertTo0to1 (juce::jlimit (0.0f, 100.0f, holding == 0 ? juce::jmin (at, proc.value (arm, "end") - 0.2f) : juce::jmax (at, proc.value (arm, "start") + 0.2f))));
+    repaint();
+}
+void Wave::mouseUp (const juce::MouseEvent&)
+{
+    if (holding < 0) return;
+    param (proc, OctoPunchProcessor::armId (proc.chosen, holding == 0 ? "start" : "end")).endChangeGesture(); holding = -1; proc.engine.tap (proc.chosen, 0.85f, shown);
+}
+void Wave::filesDropped (const juce::StringArray& s, int, int)
+{
+    dropping = false; repaint(); const auto f = asFiles (s);
+    if (anySound (f)) proc.load (proc.chosen, f, proc.takes (proc.chosen) != nullptr); else proc.loadHeap (f);
+}
+
+// ---------- the whole thing ----------
+struct KnobSpec { const char *id, *label, *tip; };
+static const std::array<KnobSpec, 12> armSpecs { {
+    { "level", "LEVEL", "How loud this arm is" }, { "pan", "PAN", "Left or right" }, { "pitch", "PITCH", "Tuning, by playing it faster or slower" },
+    { "attack", "ATTACK", "Fades the start in. Takes the click off." }, { "decay", "DECAY", "How long before it has died away. All the way up plays the whole sample." }, { "tone", "TONE", "Left: darker. Right: thinner." },
+    { "peak", "PEAK", "Makes TONE's filter whistle" }, { "drive", "DRIVE", "Saturation" }, { "crush", "CRUSH", "Fewer bits, lower sample rate" },
+    { "velocity", "VELOCITY", "How much harder hits are louder. At 0% they are all the same." }, { "wander", "RND PITCH", "Every hit is tuned slightly differently" }, { "stumble", "RND START", "Every hit starts from a slightly different place" } } };
+static const std::array<KnobSpec, octo::kMacros> macroSpecs { {
+    { "punch", "PUNCH", "Sharper, harder attacks on everything (MIDI CC 20)" }, { "squeeze", "SQUEEZE", "Compression, up to flattening (CC 21)" }, { "ink", "INK", "Dirt over the whole kit (CC 22)" }, { "dive", "DIVE", "Takes the kit under water (CC 23)" },
+    { "pitch", "KIT PITCH", "Tunes everything at once (CC 24)" }, { "snip", "SNIP", "Shortens everything (CC 25)" }, { "slop", "SLOP", "The drummer's had a few: tuning, touch and where each sound starts all wander (CC 26)" }, { "level", "LEVEL", "Master volume (CC 27)" } } };
+
+Board::Board (OctoPunchProcessor& p) : stage (p), proc (p), wave (p), note (p, false), also (p, true),
+    through (p, "through", "PLAYED THROUGH", "What the kit is played back on"), channel (p, "channel", "MIDI CH", "Which MIDI channel to listen to")
+{
+    setWantsKeyboardFocus (true); setTitle ("Octo Punch");
+    addAndMakeVisible (stage); stage.onChoose = [this] (int i) { choose (i); };
+    for (int i = 0; i < octo::kArms; ++i)
+    {
+        auto* c = cards.add (new Card (p, i)); addAndMakeVisible (c); c->onChoose = [this] (int a) { choose (a); };
+        c->onMenu = [this] (int a) { show (armMenu (a), *cards[a]); };
+    }
+    const auto id = [&] (const char* s) { return OctoPunchProcessor::armId (p.chosen, s); };
+    for (const auto& s : armSpecs) addAndMakeVisible (armKnobs.add (new Knob (p, id (s.id), s.label, s.tip)));
+    for (const auto& s : { KnobSpec { "play", "PLAY", "One shot: always to the end. Held: stops when the note does." }, KnobSpec { "overlap", "OVERLAP", "How many hits of this arm can ring at once" },
+                           KnobSpec { "choke", "CHOKE", "Arms in the same group cut each other off, as open and closed hats do" }, KnobSpec { "pick", "VARIATIONS", "How it chooses between variations" }, KnobSpec { "out", "OUTPUT", "The main mix, or this arm's own output into your DAW" } })
+        addAndMakeVisible (armPickers.add (new Picker (p, id (s.id), s.label, s.tip)));
+    for (const auto& s : macroSpecs) { auto* k = macros.add (new Knob (p, s.id, s.label, s.tip)); addAndMakeVisible (k); k->tint (seaLight.brighter (0.8f)); }
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &reverse, &limit, &load, &roll, &through, &channel, &kit, &prev, &next, &save, &folder, &shuffle, &undo }) addAndMakeVisible (c);
+    limit.attach (param (p, "limit")); limit.setTooltip ("Rounds off peaks so the kit can't clip"); reverse.setTooltip ("Play it backwards");
+    wave.onBrowse = [this] (bool more) { browse (proc.chosen, more); };
+    load.onClick = [this] { browse (proc.chosen, false); }; load.setTooltip ("Find a sample for this arm. Choose several to get variations.");
+    roll.onClick = [this] { if (proc.crateFolder().isDirectory()) proc.shuffle (proc.chosen); else browseFolder(); }; roll.setTooltip ("Something else for this arm, from your folder");
+    kit.menu = [this] { return kitMenu(); }; kit.setTitle ("Kit");
+    prev.onClick = [this] { turnKit (-1); }; next.onClick = [this] { turnKit (1); }; save.onClick = [this] { askToSave(); };
+    prev.setTitle ("Previous kit"); next.setTitle ("Next kit");
+    folder.onClick = [this] { browseFolder(); };
+    shuffle.onClick = [this] { if (proc.crateFolder().isDirectory()) proc.shuffle(); else browseFolder(); }; shuffle.setTooltip ("A whole new kit from your folder. Locked arms keep what they have.");
+    undo.onClick = [this] { proc.goBack(); };
+    addChildComponent (asker);
+    look_();
+}
+void Board::resized()
+{
+    stage.setBounds (0, 0, W, Stage::H); asker.setBounds (getLocalBounds());
+    for (int i = 0; i < octo::kArms; ++i) cards[i]->setBounds (i * 140, kCards, 140, kPanel - kCards - 6);
+    prev.setBounds (736, 14, 32, 32); kit.setBounds (772, 14, 224, 32); next.setBounds (1000, 14, 32, 32); save.setBounds (1036, 14, 72, 32);
+    folder.setBounds (772, 52, 122, 32); shuffle.setBounds (898, 52, 134, 32); undo.setBounds (1036, 52, 72, 32);
+
+    wave.setBounds (14, kPanel + 12, 384, 136); load.setBounds (240, kPanel + 118, 66, 30); roll.setBounds (310, kPanel + 118, 88, 30);
+    const int w = 90, y1 = kPanel + 154, y2 = kPanel + 199;
+    armPickers[0]->setBounds (14, y1, w + 4, 43); armPickers[1]->setBounds (112, y1, w + 4, 43); armPickers[2]->setBounds (210, y1, w + 0, 43); armPickers[3]->setBounds (304, y1, w + 4, 43);
+    note.setBounds (14, y2, w + 4, 43); also.setBounds (112, y2, w + 4, 43); armPickers[4]->setBounds (210, y2, w, 43); reverse.setBounds (304, y2 + 17, w + 4, 26);
+    for (int i = 0; i < armKnobs.size(); ++i) armKnobs[i]->setBounds (408 + (i % 6) * 65, kPanel + 14 + (i / 6) * 118, 65, 104);
+    for (int i = 0; i < macros.size(); ++i) macros[i]->setBounds (818 + (i % 4) * 74, kPanel + 12 + (i / 4) * 92, 74, 88);
+    through.setBounds (818, y2, 120, 43); channel.setBounds (942, y2, 62, 43); limit.setBounds (1010, y2 + 17, 98, 26);
+}
+void Board::paint (juce::Graphics& g)
+{
+    g.fillAll (panel);
+    g.setColour (ink); g.fillRect (0, kCards, W, kPanel - kCards);
+    // the panel belongs to the card above it
+    const auto r = juce::Rectangle<float> (3, (float) kPanel, 800, H - kPanel - 3);
+    g.setColour (panel); g.fillRect (0, kPanel, W, H - kPanel);
+    g.setColour (cream); g.fillRect (r.getX(), r.getY() - 1, r.getWidth(), 5.0f);
+    g.setColour (octo::armColour (proc.chosen)); g.fillRect (r.getX(), r.getY() + 3, r.getWidth(), 4.0f);
+    g.setColour (ink); g.fillRect (805, kPanel, 4, H - kPanel);
+    g.setColour (coral); g.fillRect (812.0f, r.getY() - 1, (float) W - 815, 8.0f);
+}
+void Board::choose (int arm)
+{
+    proc.chosen = arm; wave.shown = 0; look_();
+}
+void Board::look_()
+{
+    const int arm = proc.chosen;
+    if (arm != chosenSeen)
+    {
+        chosenSeen = arm;
+        const auto id = [arm] (const char* s) { return OctoPunchProcessor::armId (arm, s); };
+        for (size_t i = 0; i < armSpecs.size(); ++i) { armKnobs[(int) i]->attach (id (armSpecs[i].id)); armKnobs[(int) i]->tint (octo::armColour (arm)); }
+        const char* ids[] { "play", "overlap", "choke", "pick", "out" }; for (int i = 0; i < 5; ++i) armPickers[i]->attach (id (ids[i]));
+        reverse.attach (param (proc, id ("reverse"))); repaint(); wave.repaint();
+    }
+    if (const int s = proc.soundsChanged.load(); s != soundsSeen) { soundsSeen = s; stage.soundsChanged(); wave.repaint(); }
+    if (kit.getText() != proc.kitName()) kit.setText (proc.kitName(), juce::dontSendNotification);
+    undo.setEnabled (proc.canGoBack());
+    const auto f = proc.crateFolder(); const String fs = f.isDirectory() ? f.getFileName() : String ("FOLDER");
+    if (folder.getButtonText() != fs) folder.setButtonText (fs);
+    folder.setTooltip (f.isDirectory() ? "Digging in " + f.getFullPathName() + ". Click for another folder." : String ("Choose a folder of samples for SHUFFLE to dig through"));
+    for (auto* c : cards) c->look_();
+    wave.look_(); note.show(); also.show();
+    for (int k = 0; k < macros.size(); ++k)
+    {
+        auto& p = param (proc, OctoPunchProcessor::macroIds()[(size_t) k]); const float now = p.convertTo0to1 (proc.macroNow (k)), g = std::abs (now - p.getValue()) > 0.004f ? now : -1;
+        if (std::abs (macros[k]->ghost - g) > 0.002f) { macros[k]->ghost = g; macros[k]->repaint(); }
+    }
+}
+void Board::frame()        // whenever the screen is about to be drawn; never when it can't be seen
+{
+    const double t = juce::Time::getMillisecondCounterHiRes() * 0.001, dt = last > 0 ? juce::jmin (0.05, t - last) : 0.016;
+    last = t; slow += dt; owed += dt;
+    // Sixty a second at most, fewer when nobody is playing, and fewer still when he's asleep.
+    if (owed > (stage.anythingNew() ? 0.0145 : stage.asleep() ? 0.080 : stage.energy() < 0.05f ? 0.040 : 0.0145) && stage.advance (owed)) owed = 0;
+    if (slow > 0.033) { slow = 0; look_(); }
+}
+bool Board::keyPressed (const juce::KeyPress& k)
+{
+    const auto c = k.getTextCharacter();
+    if (c >= '1' && c <= '8') { proc.engine.tap (c - '1', 0.9f); return true; }
+    if (k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0)) return proc.goBack();
+    return false;
+}
+
+// ---------- menus and files ----------
+void Board::show (juce::PopupMenu m, juce::Component& at) { m.setLookAndFeel (&getLookAndFeel()); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (at)); }
+juce::PopupMenu Board::armMenu (int arm)
+{
+    juce::PopupMenu m; const bool any = proc.takes (arm) != nullptr;
+    m.addSectionHeader (octo::arms()[(size_t) arm].name);
+    m.addItem ("Load a sample...", [this, arm] { browse (arm, false); });
+    m.addItem ("Add a variation...", any, false, [this, arm] { browse (arm, true); });
+    m.addItem ("Something else from the folder", proc.crateFolder().isDirectory(), false, [this, arm] { proc.shuffle (arm); });
+    m.addItem ("Show in Finder", any && juce::File::isAbsolutePath (proc.takes (arm)->list[0]->path), false, [this, arm] { if (const auto t = proc.takes (arm)) juce::File (t->list[0]->path).revealToUser(); });
+    m.addSeparator(); m.addItem ("Take the sound away", any, false, [this, arm] { proc.removeTake (arm, -1); });
+    return m;
+}
+juce::PopupMenu Board::kitMenu()
+{
+    juce::PopupMenu m; const auto now = proc.kitName();
+    m.addSectionHeader ("Made for you"); const auto& f = octo::factoryKitNames(); for (int i = 0; i < f.size(); ++i) m.addItem (f[i], true, f[i] == now, [this, i] { proc.loadFactory (i); });
+    if (const auto mine = proc.savedKits(); ! mine.isEmpty()) { m.addSectionHeader ("Yours"); for (const auto& n : mine) m.addItem (n, true, n == now, [this, n] { proc.loadKitFile (OctoPunchProcessor::kitFile (n)); }); }
+    m.addSeparator();
+    m.addItem ("Start with an empty kit", [this] { proc.emptyKit(); });
+    m.addItem ("Open a kit file...", [this] { browseKit(); });
+    m.addItem ("Export this kit to share...", [this] { exportKit(); });
+    if (Places::kits().isDirectory()) m.addItem ("Show my kits in Finder", [] { Places::kits().startAsProcess(); });
+    m.addSeparator();
+    m.addItem ("Use Grid Theory's notes", [this] { proc.gridTheoryNotes(); proc.say ("Listening to Grid Theory's drum lanes."); });
+    m.addItem ("Add Octo Punch to Grid Theory's instruments", [this] { const auto r = proc.tellGridTheory(); proc.say (r.wasOk() ? String ("Done. Pick Octo Punch as an Act's instrument.") : r.getErrorMessage()); });
+    m.addSeparator();
+    bool all = true; for (int i = 0; i < octo::kArms; ++i) all = all && proc.value (i, "out") > 0.5f;
+    m.addItem ("Every arm to its own output", true, all, [this, all] { for (int i = 0; i < octo::kArms; ++i) proc.set (i, "out", all ? 0.0f : 1.0f); proc.say (all ? "Everyone's back in the main mix." : "Eight outputs. Your DAW has to switch them on too."); });
+    return m;
+}
+void Board::turnKit (int by)
+{
+    const auto& f = octo::factoryKitNames(); auto all = f; all.addArray (proc.savedKits());
+    int i = all.indexOf (proc.kitName()); i = i < 0 ? (by > 0 ? 0 : all.size() - 1) : (i + by + all.size()) % all.size();
+    if (i < f.size()) proc.loadFactory (i); else proc.loadKitFile (OctoPunchProcessor::kitFile (all[i]));
+}
+void Board::askToSave()
+{
+    asker.askName ("What's this kit called?", octo::factoryKitNames().contains (proc.kitName()) ? String() : proc.kitName(), [this] (const String& s) { const auto n = octo::KitFile::tidyName (s); proc.saveKit (OctoPunchProcessor::kitFile (n), n); },
+        [] (const String& s) -> std::pair<String, String>
+        {
+            const auto n = octo::KitFile::tidyName (s);
+            if (s.trim().isEmpty()) return { "Its samples are saved with it.", "" };
+            if (octo::factoryKitNames().contains (n)) return { "That one's taken.", "" };
+            if (OctoPunchProcessor::kitFile (n).existsAsFile()) return { "You have one called that already.", "REPLACE" };
+            return { "Its samples are saved with it.", "SAVE" };
+        });
+}
+void Board::browse (int arm, bool more)
+{
+    const auto t = proc.takes (arm); const juce::File at (t != nullptr && juce::File::isAbsolutePath (t->list[0]->path) ? juce::File (t->list[0]->path).getParentDirectory() : proc.crateFolder());
+    chooser = std::make_unique<juce::FileChooser> ("Samples for " + String (octo::arms()[(size_t) arm].name), at, octo::Sample::wildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+        [this, arm, more] (const juce::FileChooser& c) { if (! c.getResults().isEmpty()) proc.load (arm, c.getResults(), more); });
+}
+void Board::browseFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> ("A folder of samples", proc.crateFolder());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c) { if (c.getResult().isDirectory()) proc.loadHeap ({ c.getResult() }); });
+}
+void Board::browseKit()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Open a kit", Places::kits(), "*.zip");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) proc.loadKitFile (c.getResult()); });
+}
+void Board::exportKit()
+{
+    const auto n = octo::KitFile::tidyName (proc.kitName());
+    chooser = std::make_unique<juce::FileChooser> ("Export this kit", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (n + octo::KitFile::kEnding), "*.zip");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this, n] (const juce::FileChooser& c)
+    { if (auto f = c.getResult(); f != juce::File()) { if (! f.getFileName().endsWithIgnoreCase (".zip")) f = f.getSiblingFile (f.getFileName() + octo::KitFile::kEnding); proc.saveKit (f, n); } });
+}
+
+OctoPunchEditor::OctoPunchEditor (OctoPunchProcessor& p) : AudioProcessorEditor (p), board (p)
+{
+    setLookAndFeel (&laf); addAndMakeVisible (board);
+    setResizable (true, true); setResizeLimits (840, 600, 2240, 1600); getConstrainer()->setFixedAspectRatio ((double) Board::W / Board::H);
+    setSize (Board::W, Board::H);
+}

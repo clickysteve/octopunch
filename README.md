@@ -1,0 +1,44 @@
+# Octo Punch
+
+Eight samples. Eight arms. One drummer.
+
+A sample-based drum machine for your DAW (AU, VST3, CLAP and standalone), played by an octopus. Throw your own sounds at
+it, connect a sequencer, and each arm hits its own drum when its note arrives. It has no sequencer of its own: that's what
+[Grid Theory](https://github.com/clickysteve/grid-theory) is for, and the two fit together with nothing to set up.
+
+![Octo Punch](docs/octo-punch.png)
+
+**[The manual](docs/MANUAL.md)** · **[Building it](BUILDING.md)**
+
+## Start here
+
+1. Put Octo Punch on an instrument track. It starts with a kit loaded, so any drum pattern makes a noise straight away.
+2. Drop a sample on a drum, or eight at once on the octopus: it reads the file names and hands them out.
+3. Or press **FOLDER**, choose where your samples live, and press **SHUFFLE** until you like it. Lock the arms you want to keep.
+
+## With Grid Theory
+
+Set an Act to drums and send its MIDI to Octo Punch. All ten of Grid Theory's default lanes land on the right arm:
+
+| Lane | Note | Arm | | Lane | Note | Arm |
+|---|---|---|---|---|---|---|
+| Kick | 36 | KICK | | Tom-R | 45 | TOM R |
+| Snare | 38 | SNARE | | FX | 48 | FX |
+| HH-C | 42 | HAT | | Clap | 39 | CLAP |
+| HH-O | 46 | OPEN | | Crash | 49 | FX |
+| Tom-L | 41 | TOM L | | Ride | 51 | OPEN |
+
+The kit menu can also add Octo Punch to Grid Theory's instrument list, so its CC lanes are called Punch, Squeeze, Ink, Dive and so on.
+
+## What each arm can do
+
+Up to eight variations, played in turn, at random or by velocity · start and end · reverse · pitch, attack, decay · filter,
+drive, crush · random pitch and start · choke groups · overlap · one-shot, held or looped · mute, solo, lock · two MIDI notes ·
+its own stereo output
+
+Kits are single `.kit.zip` files with their samples inside, in Slop Factory's shared format, so they also open in The Breakery
+and DOWNBEAT. DAW projects carry their samples too.
+
+## Licence
+
+[GNU AGPLv3](LICENSE). The factory kits are synthesised by the plugin itself, so there are no borrowed recordings in it.
