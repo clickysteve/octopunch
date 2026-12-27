@@ -366,7 +366,7 @@ Board::Board (OctoPunchProcessor& p) : proc (p), stage (p), mixer (p), wave (p),
     soundTab.setTooltip ("One arm at a time: its sample and what is done to it"); mixerTab.setTooltip ("Everybody at once: levels, effects and what it's all played through");
     addAndMakeVisible (skin); skin.onClick = [this] { show (skinMenu(), skin); }; skin.setTooltip ("Change how Octo Punch looks");
     addAndMakeVisible (buildTab); buildTab.onClick = [this] { build (true); }; buildTab.setTooltip ("Put a kit together: sounds from your folder and out of other kits");
-    addChildComponent (builder); addChildComponent (asker);
+    addChildComponent (builder); addChildComponent (chopper); addChildComponent (asker); loopsSeen = p.loopsDropped;
     showMixer (p.mixing);
 }
 Board::~Board() = default;
@@ -374,7 +374,7 @@ void Board::reroll (int arm) { if (proc.crateFolder().isDirectory()) proc.shuffl
 void Board::wear (int which)
 {
     if (which == wearing) return;
-    const bool building = builder.isVisible(); wearing = which; view.reset(); if (onLook) onLook (skins::look (which));        // the look first: what a skin is made of measures its words in it
+    const bool building = builder.isVisible(), chopping = chopper.isVisible(); wearing = which; view.reset(); if (onLook) onLook (skins::look (which));        // the look first: what a skin is made of measures its words in it
     for (auto* c : getChildren()) c->setVisible (false);
     if (view = skins::make (which, *this); view != nullptr) { addAndMakeVisible (*view); view->setBounds (getLocalBounds()); view->turnTo (view->opening()); asker.toFront (false); chosenSeen = -1; }
     else
@@ -383,6 +383,7 @@ void Board::wear (int which)
         chosenSeen = -1; showMixer (proc.mixing);
     }
     if (building) builder.open();
+    if (chopping) chopper.open();
     repaint();
 }
 juce::PopupMenu Board::skinMenu()
@@ -400,7 +401,7 @@ void Board::showMixer (bool on)
 }
 void Board::resized()
 {
-    mixer.setBounds (0, kCards, Mixer::W, Mixer::H); skin.setBounds (772, 90, 72, 32); soundTab.setBounds (856, 90, 82, 32); mixerTab.setBounds (940, 90, 82, 32); buildTab.setBounds (1024, 90, 84, 32); builder.setBounds (getLocalBounds());
+    mixer.setBounds (0, kCards, Mixer::W, Mixer::H); skin.setBounds (772, 90, 72, 32); soundTab.setBounds (856, 90, 82, 32); mixerTab.setBounds (940, 90, 82, 32); buildTab.setBounds (1024, 90, 84, 32); builder.setBounds (getLocalBounds()); chopper.setBounds (getLocalBounds());
     stage.setBounds (0, 0, W, Stage::H); asker.setBounds (getLocalBounds());
     for (int i = 0; i < octo::kDrums; ++i) cards[i]->setBounds (i * 112, kCards, 112, kPanel - kCards - 6);
     prev.setBounds (736, 14, 32, 32); kit.setBounds (772, 14, 224, 32); next.setBounds (1000, 14, 32, 32); save.setBounds (1036, 14, 72, 32);
@@ -434,6 +435,8 @@ void Board::choose (int arm)
 void Board::build (bool on) { if (on) builder.open(); else builder.close(); }
 void Board::look_()
 {
+    if (const int n = proc.loopsDropped; n != loopsSeen) { loopsSeen = n; chopper.open (proc.loopDropped()); }
+    if (chopper.isVisible()) chopper.look_();
     if (builder.isVisible()) builder.look_();
     if (view != nullptr) { view->look_(); return; }
     const int arm = proc.chosen;
@@ -486,6 +489,7 @@ juce::PopupMenu Board::armMenu (int arm)
     m.addItem ("Load a sample...", [this, arm] { browse (arm, false); });
     m.addItem ("Add a variation...", any, false, [this, arm] { browse (arm, true); });
     m.addItem ("Something else from the folder", proc.crateFolder().isDirectory(), false, [this, arm] { proc.shuffle (arm); });
+    m.addItem ("Chop it across the drums...", any && ! proc.takes (arm)->list[0]->missing(), false, [this, arm] { if (const auto t = proc.takes (arm)) chopper.open (octo::Sample::Ptr (t->list[0])); });
     m.addItem ("Show in Finder", any && juce::File::isAbsolutePath (proc.takes (arm)->list[0]->path), false, [this, arm] { if (const auto t = proc.takes (arm)) juce::File (t->list[0]->path).revealToUser(); });
     m.addSeparator(); for (auto [id, name] : { std::pair { "mute", "Mute" }, { "solo", "Solo" }, { "lock", "Lock" } }) { const bool on = proc.value (arm, id) > 0.5f; m.addItem (name, true, on, [this, arm, i = String (id), on] { proc.set (OctoPunchProcessor::armId (arm, i), on ? 0.0f : 1.0f); }); }
     m.addSeparator(); m.addItem ("Take the sound away", any, false, [this, arm] { proc.removeTake (arm, -1); });
@@ -498,6 +502,7 @@ juce::PopupMenu Board::kitMenu()
     if (const auto mine = proc.savedKits(); ! mine.isEmpty()) { m.addSectionHeader ("Yours"); for (const auto& n : mine) m.addItem (n, true, n == now, [this, n] { proc.loadKitFile (OctoPunchProcessor::kitFile (n)); }); }
     m.addSeparator();
     m.addItem ("Build a kit...", [this] { build (true); });
+    m.addItem ("Chop a break...", [this] { pickLoop(); }); if (chopper.any()) m.addItem ("Back to chopping " + chopper.title(), [this] { chopper.open(); });
     m.addItem ("Start with an empty kit", [this] { proc.emptyKit(); });
     m.addItem ("Open a kit file...", [this] { browseKit(); });
     m.addItem ("Export this kit to share...", [this] { exportKit (octo::KitFile::tidyName (proc.kitName())); });
@@ -545,6 +550,16 @@ void Board::pickFolder (Chosen then)
 {
     chooser = std::make_unique<juce::FileChooser> ("A folder of samples", proc.crateFolder());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [then] (const juce::FileChooser& c) { if (c.getResult().isDirectory()) then (c.getResult()); });
+}
+void Board::pickLoop()
+{
+    chooser = std::make_unique<juce::FileChooser> ("A break to chop", proc.crateFolder(), octo::Sample::wildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) chopper.open (c.getResult()); });
+}
+void Board::pickMidi (const String& name, Chosen then)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Save the rhythm", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (name), "*.mid");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [then] (const juce::FileChooser& c) { if (auto f = c.getResult(); f != juce::File()) then (f.hasFileExtension ("mid") ? f : f.withFileExtension ("mid")); });
 }
 void Board::browseKit() { pickKit ([this] (const juce::File& f) { proc.loadKitFile (f); }); }
 void Board::pickKit (Chosen then)

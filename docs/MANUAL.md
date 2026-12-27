@@ -6,6 +6,7 @@
 |---|---|
 | Drop a file on a drum or its card | That arm plays it. Several files become variations. |
 | Drop files on the octopus | They are sorted out by name (kick, snare, closed hat...) and handed round. |
+| Drop one loop on the octopus | It opens up to be [chopped](#chopping-a-break). |
 | Drop files on the waveform, or press **+** | They are added as variations. |
 | Drop a folder anywhere | It becomes your folder, and a kit is picked from it. |
 | Drop a `.kit.zip` or a `.breakery-kit` | The kit loads. |
@@ -127,6 +128,30 @@ A white dot on a knob shows where a MIDI controller has taken it. Move the knob 
 - **1** to **9** and **0** play the arms, Space repeats the last sound, Cmd-Z undoes, Esc closes.
 
 **SAVE** keeps the kit in the kit menu under its name; **EXPORT** makes one file to share. A name and a line about it travel with it.
+
+## Chopping a break
+
+Drop one loop on the octopus, by itself, and it opens up to be chopped. **Chop a break...** in the kit menu, **Chop it across the drums...** in a drum's right-click
+menu and **CHOP** in the kit builder do the same. A loop dropped straight onto a drum is still played whole by that drum.
+
+![Chopping a break](images/chop.png)
+
+There's a line at every hit it hears, and each slice has the colour of the drum it sounds most like: kick, snare, hat or open hat. It's a good guess and no more
+than that, so listen through and put it right. Nothing in the kit changes until you press **CHOP**.
+
+- **Click a slice** to hear it, then a drum to give it to. **1** to **9** and **0** do that too, and the left and right arrows go from slice to slice.
+- **AT THE HITS** has a slider for how many: only the obvious ones on the left, every ghost note on the right. **EVENLY** cuts it into equal pieces instead.
+- **Drag a line** to move it. Double-click to add one, or on one to take it away; **JOIN** and Delete join the chosen slice to the one before. Scroll or pinch to look closer.
+- **SPARE** keeps a slice with the kit without playing it. **LEAVE OUT** forgets it.
+- **CHOP** gives the slices to their drums, eight each at most and the rest to **SPARE**. Drums without a slice stay as they are, and so do locked ones, whose slices go to SPARE. **UNDO** takes all of it back in one step.
+
+The slices on a drum run from softest to hardest and are chosen *By velocity*, so a light touch plays a ghost note. **VELOCITY** is set to 0% on those drums, because the
+softer slices are softer already, and their other sound knobs go back to where they start. Every slice is a short sound of its own, so a chopped kit also works in The Breakery and DOWNBEAT.
+
+**MIDI** is the break's own rhythm, for the drums you've just made: drag it onto a track, or click to save it. Played at the tempo in the menu beside it, it's the break again,
+and then you can change it. If the menu has the wrong number of bars, choose the right one first. *Back to chopping* in the kit menu returns to the last break until the window is closed.
+
+Loops can be up to two minutes long, with up to 64 slices.
 
 ## Launchpad
 

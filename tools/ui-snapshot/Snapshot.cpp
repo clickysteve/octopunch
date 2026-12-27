@@ -1,5 +1,5 @@
 // Draws the real editor to PNGs without a window:  Snapshot <folder> [scene ...]
-// Scenes: rest, groove, fill (all at once), cymbals, frenzy, asleep, muted, empty, save, small, live, mixer, mixersmall, build, buildkit; bench times the drawing instead
+// Scenes: rest, groove, fill (all at once), cymbals, frenzy, asleep, muted, empty, save, small, live, mixer, mixersmall, build, buildkit, chop; bench times the drawing instead
 // In another skin, on another page:  <skin>:<scene>[:<page>], such as 1:groove:2
 #include "Skin.h"
 #include <iostream>
@@ -67,6 +67,11 @@ int main (int argc, char** argv)
             if (const auto f = juce::SystemStats::getEnvironmentVariable ("OP_CRATE", {}); f.isNotEmpty()) { Places::crate() = dir.getChildFile ("no-such-crate"); p.openCrate (juce::File (f)); }
             if (const auto f = juce::SystemStats::getEnvironmentVariable ("OP_KIT", {}); f.isNotEmpty()) p.loadKitFile (juce::File (f));
             wait(); e.board.build (true); if (s == "buildkit") e.board.builder.browseFactory (1); wait(); e.board.look_(); e.board.builder.select (2);
+        }
+        if (s.startsWith ("chop"))       // OP_LOOP: the break to take apart. Says what it found
+        {
+            e.board.chopper.open (juce::File (juce::SystemStats::getEnvironmentVariable ("OP_LOOP", {}))); for (int i = 0; i < 1000 && ! e.board.chopper.any(); ++i) breathe();
+            std::cout << e.board.chopper.title() << ": " << e.board.chopper.barsNow() << " bars\n"; for (const auto& x : e.board.chopper.slices()) std::cout << "  " << x.from << " to " << x.to << "  " << (x.drum >= 0 ? octo::arms()[(size_t) x.drum].name : "-") << "  " << juce::String (10 * std::log10 (x.loud + 1e-9f), 1) << " dB\n";
         }
         e.board.look_();
         const auto img = e.createComponentSnapshot (e.getLocalBounds(), true, s.endsWith ("small") ? 1.0f : 1.5f);

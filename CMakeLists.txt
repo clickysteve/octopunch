@@ -41,7 +41,8 @@ juce_add_plugin(OctoPunch
 target_sources(OctoPunch PRIVATE
     Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Mixer.cpp Source/Stage.cpp
     Source/Skin.cpp Source/Sheet.cpp Source/Fight.cpp Source/Engine.cpp
-    Source/Launchpad.cpp Source/Builder.cpp Source/Sample.cpp Source/KitFile.cpp Source/Crate.cpp Source/FactoryKits.cpp)
+    Source/Launchpad.cpp Source/Builder.cpp Source/Sample.cpp Source/KitFile.cpp Source/Crate.cpp Source/FactoryKits.cpp
+    Source/Chop.cpp Source/Chopper.cpp)
 target_include_directories(OctoPunch PRIVATE Source)
 juce_generate_juce_header(OctoPunch)
 target_compile_features(OctoPunch PUBLIC cxx_std_17)

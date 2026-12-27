@@ -279,6 +279,8 @@ void OctoPunchProcessor::loadHeap (const juce::Array<juce::File>& dropped)
     juce::Array<juce::File> files;
     for (const auto& f : dropped) if (! f.isDirectory() && Sample::looksReadable (f)) files.add (f);
     if (files.isEmpty()) { say ("Nothing there I can play."); return; }
+    // One loop by itself, or something as long as one with a name that says nothing.
+    if (const auto k = files.size() == 1 ? kindOf (files[0], files[0].getParentDirectory()) : kFx; k == kLoop || (k == kOther && Sample::secondsOf (files[0]) > 1.3)) { loop_ = files[0]; ++loopsDropped; return; }
     remember();
     const auto dealt = dealOut (files);
     for (auto& a : asked) ++a;
@@ -531,6 +533,60 @@ void OctoPunchProcessor::auditionFile (const juce::File& f)
     {
         String why; auto s = Sample::fromFile (f, why);
         return [this, s, why, ticket] { if (ticket != listening) return; if (s != nullptr) engine.audition.play (s); else say (why); };
+    });
+}
+
+// ---------- chopping ----------
+static std::shared_ptr<Break> listenTo (Sample::Ptr s, String& why)
+{
+    if (s == nullptr) return nullptr;
+    if (s->missing()) { why = s->name + " is missing."; return nullptr; }
+    if (s->seconds() > chop::kMostSeconds) { why = s->name + " is too long to chop (two minutes at most)."; return nullptr; }
+    auto b = std::make_shared<Break>(); b->sample = s; b->hits = chop::listen (*s); return b;
+}
+void OctoPunchProcessor::takeApart (const juce::File& f, TakenApart then)
+{
+    work ([f, then]() -> std::function<void()> { String why; const auto b = listenTo (Sample::fromFile (f, why), why); return [b, why, then] { then (b, why); }; });
+}
+void OctoPunchProcessor::takeApart (Sample::Ptr s, TakenApart then)
+{
+    if (s != nullptr) s = s->untrimmed();
+    work ([s, then]() -> std::function<void()> { String why; const auto b = listenTo (s, why); return [b, why, then] { then (b, why); }; });
+}
+void OctoPunchProcessor::chopUp (Sample::Ptr s, const std::vector<Slice>& slices)
+{
+    if (s == nullptr) return;
+    auto d = chop::deal (slices); std::array<bool, kDrums> mine {};
+    for (int i = 0; i < kDrums; ++i)
+    {
+        auto& x = d.drums[(size_t) i]; if (x.empty()) continue;
+        if (value (i, "lock") > 0.5f) { d.spare.insert (d.spare.end(), x.begin(), x.end()); x.clear(); } else { mine[(size_t) i] = true; ++asked[(size_t) i]; }
+    }
+    if (std::none_of (mine.begin(), mine.end(), [] (bool b) { return b; })) { say ("Nobody's free to play it."); return; }
+    std::sort (d.spare.begin(), d.spare.end()); const auto ticket = asked; const auto title = s->name.contains (".") ? s->name.upToLastOccurrenceOf (".", false, false) : s->name;
+    work ([this, s, slices, d, mine, ticket, title]() -> std::function<void()>
+    {
+        // Each is a sound of its own, not a part of the whole loop: other applications can play the kit then, and the waveform shows the slice.
+        const auto cut = [&] (int i) { const auto& x = slices[(size_t) i]; return s->cut (x.from, x.to, title + " " + String (i + 1).paddedLeft ('0', 2) + ".wav"); };
+        std::array<Takes::Ptr, kDrums> got; Takes::Ptr over = new Takes; int n = 0;
+        for (size_t i = 0; i < kDrums; ++i) if (mine[i]) { got[i] = new Takes; for (int k : d.drums[i]) if (auto x = cut (k)) { got[i]->list.add (x); ++n; } }
+        for (int k : d.spare) if (auto x = cut (k)) over->list.add (x);
+        return [this, got, over, mine, ticket, title, n]
+        {
+            remember(); const Quietly q (*this); int drums = 0;
+            for (int i = 0; i < kDrums; ++i)
+            {
+                if (! mine[(size_t) i] || asked[(size_t) i] != ticket[(size_t) i] || got[(size_t) i]->list.isEmpty()) continue;
+                // As it was on the record, to begin with. The softer slices are softer already, so velocity only chooses.
+                for (auto* id : { "level", "pan", "pitch", "attack", "decay", "tone", "peak", "drive", "crush", "wander", "stumble", "reverse", "play" }) { const auto* p = apvts.getParameter (armId (i, id)); set (i, id, p->convertFrom0to1 (p->getDefaultValue())); }
+                set (i, "velocity", 0); set (i, "pick", 2); setTakes (i, got[(size_t) i], true); ++drums;
+            }
+            auto b = std::make_shared<Baggage> (*baggage()); const auto label = "CHOPPED: " + title;
+            b->spares.erase (std::remove_if (b->spares.begin(), b->spares.end(), [&] (const Spare& x) { return x.instrument["label"].toString() == label; }), b->spares.end());        // from the last time it was chopped
+            if (! over->list.isEmpty()) { auto* o = new juce::DynamicObject; const juce::var v (o); o->setProperty ("role", "unassigned"); o->setProperty ("label", label); b->spares.push_back ({ v, over }); }
+            setBaggage (b); { const juce::ScopedLock sl (words); kitName_ = title; }
+            const int left = over->list.size(); say (String (n) + (n == 1 ? " slice on " : " slices on ") + String (drums) + (drums == 1 ? " drum." : " drums.") + (left > 0 ? " " + String (left) + " more in BUILD, under SPARE." : String()));
+        };
     });
 }
 

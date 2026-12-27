@@ -434,6 +434,80 @@ static void launchpads()
     // every other model at least draws, and never sends a byte it shouldn't
     for (auto m : { lp::Model::ProMk3, lp::Model::X, lp::Model::ProMk1, lp::Model::Mk2, lp::Model::Legacy }) for (int v = 0; v < PadSurface::kViews; ++v) on ([&] { got.clear(); hub.pretend (m, [&] (const Bytes& b) { got.push_back (b); }); hub.surface.setView ((PadSurface::View) v); hub.refresh(); CHECK (! got.empty()); for (auto& b : got) for (size_t i = 1; i + (b[0] == 0xF0) < b.size(); ++i) CHECK (b[i] < 128); });
 }
+// A break whose hits are known: found to within a few milliseconds, sorted, dealt, and played back from its own MIDI as it was.
+static File breakbeat (const String& name, std::vector<std::pair<double, int>> hits, double secs, double rate = 44100)       // 0 kick, 1 snare, 2 hat, 3 open, 4 a soft snare
+{
+    const auto f = room.getChildFile (name); f.deleteFile(); f.getParentDirectory().createDirectory(); const int n = (int) (rate * secs); juce::AudioBuffer<float> b (2, n); b.clear(); juce::Random d (4);
+    for (auto [at, kind] : hits)
+    {
+        float last = 0; double phase = 0;
+        for (int i = 0, a = (int) (at * rate); a + i < n && i < rate * 0.4; ++i)
+        {
+            const double t = i / rate; const float noise = d.nextFloat() * 2 - 1, hiss = noise - last; last = noise; phase += juce::MathConstants<double>::twoPi * (50 + 120 * std::exp (-t * 40)) / rate; float x = 0;
+            if (kind == 0) x = 0.8f * (float) (std::sin (phase) * std::exp (-t * 14)); else if (kind == 1 || kind == 4) x = (kind == 4 ? 0.12f : 0.6f) * (float) (std::sin (juce::MathConstants<double>::twoPi * 200 * t) * 0.6 * std::exp (-t * 25) + noise * 0.5 * std::exp (-t * 18)); else x = 0.18f * hiss * (float) std::exp (-t * (kind == 2 ? 60 : 5));
+            for (int c = 0; c < 2; ++c) b.addSample (c, a + i, x);
+        }
+    }
+    for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) b.addSample (c, i, 0.0004f * (d.nextFloat() - 0.5f));
+    std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (f); auto w = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (24)); w->writeFromAudioSampleBuffer (b, 0, n); return f;
+}
+static void chopping()
+{
+    const double e = 0.25; const std::vector<std::pair<double, int>> beat { { 0, 0 }, { e, 2 }, { 2 * e, 1 }, { 3 * e, 4 }, { 4 * e, 0 }, { 5 * e, 0 }, { 6 * e, 1 }, { 7 * e, 3 } };       // a bar at 120
+    for (double rate : { 44100.0, 96000.0, 22050.0 })
+    {
+        String why; const auto s = Sample::fromFile (breakbeat ("rate.wav", beat, 2, rate), why); CHECK (s != nullptr); const auto cuts = chop::pick (chop::listen (*s), 0.6f); CHECK (cuts.size() == beat.size()); if (cuts.size() != beat.size()) { std::cout << "        " << cuts.size() << " at " << rate << "\n"; continue; }
+        for (size_t i = 0; i < beat.size(); ++i) NEAR (cuts[i] / rate, beat[i].first, 0.004);
+        const auto found = chop::slices (*s, cuts); const int want[] { 0, 2, 1, 1, 0, 0, 1, 3 }; for (size_t i = 0; i < 8; ++i) NEAR (found[i].drum, want[i], 0); CHECK (chop::bars (*s) == 1);
+    }
+    // more eager never means fewer, silence and a single tone are not a beat, and nonsense is survived
+    String why; const auto f = breakbeat ("Funky break.wav", beat, 2); const auto s = Sample::fromFile (f, why); const auto hits = chop::listen (*s); size_t was = 0; for (int i = 0; i <= 10; ++i) { const auto n = chop::pick (hits, (float) i / 10).size(); CHECK (n >= was); was = n; }
+    CHECK (chop::pick (chop::listen (*Sample::fromFile (wav ("still.wav", 200, 2), why)), 0.6f).size() <= 1); CHECK (chop::even (1000, 16).size() == 16); CHECK (chop::even (3, 16).size() == 3); CHECK (chop::even (0, 4).size() <= 1);
+    for (auto [n, b] : { std::pair { "x 110 BPM.wav", 1 }, { "x_240bpm.wav", 2 }, { "bpm 60.wav", 1 }, { "480 BPM Drum.wav", 1 }, { "240 BPM Drum.wav", 2 } }) CHECK (chop::bars (*Sample::fromFile (breakbeat (n, beat, 2), why)) == b);
+    // more than a drum can hold: eight are kept, the rest are spare, and each still has somebody to play it
+    std::vector<Slice> many; for (int i = 0; i < 12; ++i) many.push_back ({ i * 10, i * 10 + 10, 1, (float) (12 - i) }); const auto d = chop::deal (many); CHECK (d.drums[1].size() == 8); CHECK (d.spare.size() == 4); CHECK (d.drums[1].front() == 11 && d.drums[1].back() == 0); for (float v : d.velocity) CHECK (v > 0 && v < 1);
+
+    Plug p; on ([&] { p->loadFactory (0); p->set (3, "lock", 1); }); const auto tom = p.name (4), open = p.name (3), kick = p.name (0);
+    std::shared_ptr<Break> b; on ([&] { p->takeApart (f, [&] (std::shared_ptr<Break> x, const String&) { b = x; }); }); CHECK (until ([&] { return b != nullptr; })); if (b == nullptr) return;
+    auto pieces = chop::slices (*b->sample, chop::pick (b->hits, 0.6f)); on ([&] { p->chopUp (b->sample, pieces); }); CHECK (until ([&] { return p->kitName() == "Funky break"; }));
+    CHECK (p.count (0) == 3); CHECK (p.count (1) == 3); CHECK (p.count (2) == 1); CHECK (p.name (3) == open); CHECK (p.name (4) == tom); CHECK (p.name (1).startsWith ("Funky break 04")); on ([&] { CHECK (p->baggage()->spares.size() == 1); CHECK (p->takes (1)->list[0]->loud < p->takes (1)->list[2]->loud); });
+    // again: the spares are replaced, not piled up. A kit made of it opens again whole. And all of it is one step back
+    int news = p->newsCount; on ([&] { p->chopUp (b->sample, pieces); }); CHECK (until ([&] { return p->newsCount != news; })); on ([&] { CHECK (p->baggage()->spares.size() == 1); const auto k = OctoPunchProcessor::kitFile ("Chopped"); CHECK (p->saveKit (k, "Chopped")); juce::MemoryBlock m; k.loadFileAsData (m); String w; const auto r = KitFile::read (m.getData(), m.getSize(), false, w); CHECK (r != nullptr); if (r != nullptr) { CHECK (r->slots[0].takes->list.size() == 3); CHECK (r->baggage->spares.size() == 1); } });
+    on ([&] { p->goBack(); p->goBack(); }); CHECK (p.name (0) == kick); on ([&] { CHECK (p->baggage()->spares.empty()); });
+
+    // played from its own MIDI, it's the break again
+    Plug q; on ([&] { q->emptyKit(); q->chopUp (b->sample, pieces); }); CHECK (until ([&] { return q->kitName() == "Funky break"; }));
+    std::array<int, kDrums> notes; for (int i = 0; i < kDrums; ++i) notes[(size_t) i] = arms()[(size_t) i].note; const auto deal = chop::deal (pieces); auto midi = chop::rhythm (*b->sample, pieces, deal, 1, notes); juce::MemoryOutputStream o; CHECK (midi.writeTo (o)); juce::MemoryInputStream in (o.getData(), o.getDataSize(), false); juce::MidiFile back; CHECK (back.readFrom (in)); back.convertTimestampTicksToSeconds();
+    juce::AudioBuffer<float> all (2, 96000); all.clear(); on ([&]
+    {
+        q->reset(); q->set (String ("limit"), 0); int on_ = 0;
+        for (int at = 0; at < 96000; at += 256) { juce::MidiBuffer m; for (const auto* x : *back.getTrack (0)) if (x->message.isNoteOnOrOff()) if (const int t = (int) std::lround (x->message.getTimeStamp() * 48000); t >= at && t < at + 256) { m.addEvent (x->message, t - at); on_ += x->message.isNoteOn(); } juce::AudioBuffer<float> x (all.getArrayOfWritePointers(), 2, at, juce::jmin (256, 96000 - at)); q->processBlock (x, m); }
+        CHECK (on_ == 8);
+    });
+    // MIDI is only good to a quarter of a millisecond, which is a lot to a hi-hat, so it's how loud it is from moment to moment that is compared.
+    double dot = 0, a2 = 0, b2 = 0, worst = 0; const float loudest = b->sample->audio.getMagnitude (0, b->sample->length());
+    for (int i = 0; i + 480 < 96000; i += 480) { const double x = b->sample->audio.getRMSLevel (0, (int) (i * 0.91875), 441), y = all.getRMSLevel (0, i, 480); dot += x * y; a2 += x * x; b2 += y * y; worst = juce::jmax (worst, std::abs (x - y) / loudest); }
+    CHECK (dot / std::sqrt (a2 * b2 + 1e-12) > 0.995); NEAR (std::sqrt (b2 / a2), 1, 0.05); CHECK (worst < 0.1);
+    // hearing a part of something plays that part only
+    on ([&] { q->reset(); q->audition (b->sample->with ({ 0.0f, 0.05f, 0, 0 })); juce::AudioBuffer<float> x (2, 256); juce::MidiBuffer m; for (int i = 0; i < 24; ++i) { x.clear(); q->processBlock (x, m); } CHECK (! q->engine.audition.playing()); });
+}
+static void chopWindow()
+{
+    Plug p; std::unique_ptr<juce::AudioProcessorEditor> e; const auto board = [&]() -> Board& { return static_cast<OctoPunchEditor*> (e.get())->board; }; const auto chopper = [&]() -> Chopper& { return board().chopper; };
+    const auto f = breakbeat ("Window break.wav", { { 0, 0 }, { 0.25, 2 }, { 0.5, 1 }, { 1, 0 }, { 1.5, 1 } }, 2); on ([&] { e.reset (p->createEditor()); CHECK (! chopper().isVisible()); p->loadHeap ({ f }); board().look_(); CHECK (chopper().isVisible()); });
+    CHECK (until ([&] { return chopper().any(); })); on ([&]
+    {
+        auto& c = chopper(); CHECK (c.slices().size() == 5); for (auto* b : c.getChildren()) if (auto* t = dynamic_cast<juce::TextButton*> (b)) CHECK (t->getToggleState() == (t->getButtonText() == "AT THE HITS")); const auto first = p->takes (0)->list[0];
+        c.choose (1, true); c.give (1, 6); CHECK (c.slices()[1].drum == 6); const int at = c.slices()[2].from; c.moveCut (2, at - 400); CHECK (c.slices()[2].from == at - 400); CHECK (c.slices()[1].to == at - 400); c.moveCut (1, -99999); CHECK (c.slices()[1].from > 0); CHECK (c.slices()[1].drum == 6);
+        const int n = c.addCut (55000); CHECK (n == 4); CHECK (c.slices().size() == 6); CHECK (c.addCut (55001) < 0); c.removeCut (4); CHECK (c.slices().size() == 5); c.removeCut (0); c.removeCut (99); CHECK (c.slices().size() == 5);
+        c.byPieces (16); CHECK (c.slices().size() == 16); c.byHits (0.6f); CHECK (c.slices().size() == 5); c.setBars (2); CHECK (c.barsNow() == 2); CHECK (c.rhythm().getNumTracks() == 1);
+        c.close(); CHECK (p->takes (0)->list[0] == first); CHECK (! p->canGoBack()); c.open(); CHECK (c.slices().size() == 5);      // nothing has happened to the kit
+    });
+    for (int skin = 0; skin < skins::kSkins; ++skin) on ([&] { board().wear (skin); board().look_(); CHECK (chopper().isVisible()); CHECK (chopper().isParentOf (board().getComponentAt (560, 300))); CHECK (e->createComponentSnapshot (e->getLocalBounds()).isValid()); });
+    on ([&] { chopper().chopIt(); CHECK (! chopper().isVisible()); }); CHECK (until ([&] { return p->kitName() == "Window break"; }));
+    // one that can't be read says so, and closing the window meanwhile is fine
+    const auto bad = room.getChildFile ("bad loop.wav"); bad.replaceWithText ("no"); on ([&] { chopper().open (bad); }); CHECK (until ([&] { return ! p->isLoading(); })); on ([&] { CHECK (! chopper().any()); chopper().chopIt(); chopper().choose (3, true); chopper().byPieces (8); chopper().open (f); e.reset(); }); juce::Thread::sleep (100);
+}
 static std::atomic<bool> finished { false };
 int main (int argc, char** argv)
 {
@@ -441,7 +515,7 @@ int main (int argc, char** argv)
     room = File::getSpecialLocation (File::tempDirectory).getNonexistentChildFile ("octopunch-tests", ""); room.createDirectory();
     Places::kits() = room.getChildFile ("kits"); Places::crate() = room.getChildFile ("crate.txt"); Places::skin() = room.getChildFile ("settings/skin.txt"); Places::launchpad() = room.getChildFile ("settings/launchpad.txt"); Places::gridTheory() = room.getChildFile ("Instruments");
     if (argc == 3 && String (argv[2]).endsWith (".zip")) { fromCore (File::getCurrentWorkingDirectory().getChildFile (argv[2])); std::cout << (failures == 0 ? "ok      a kit from slopfactory-core\n" : "BROKEN  a kit from slopfactory-core\n"); room.deleteRecursively(); return failures != 0; }
-    const std::vector<Test> all { { "factory", factory }, { "loading", loading }, { "steps", steps }, { "trims", trims }, { "waveform", waveform }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo }, { "strangers", strangers }, { "oldBreakery", oldBreakery }, { "building", building }, { "builderWindow", builderWindow }, { "launchpads", launchpads } };
+    const std::vector<Test> all { { "factory", factory }, { "loading", loading }, { "steps", steps }, { "trims", trims }, { "waveform", waveform }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo }, { "strangers", strangers }, { "oldBreakery", oldBreakery }, { "building", building }, { "builderWindow", builderWindow }, { "launchpads", launchpads }, { "chopping", chopping }, { "chopWindow", chopWindow } };
     std::vector<Test> these; for (int i = 1; i < argc; ++i) for (auto& t : all) if (String (argv[i]) == t.name) these.push_back (t);
     if (these.empty()) { these = all; if (argc > 1) left = File::getCurrentWorkingDirectory().getChildFile (argv[1]); }
     std::thread t ([&] { runAll (these);

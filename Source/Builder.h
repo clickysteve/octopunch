@@ -70,6 +70,6 @@ private:
     enum { folder, kit } source = folder; juce::String sourceName; int asked = 0, crateSize = -1; bool crateBusy = false; juce::String cratePath;
     std::vector<Found> all, shown; int heard = -1;
     MenuBox from; juce::ListBox sounds { "Sounds" }; juce::OwnedArray<Row> rows; Aside aside { *this };
-    juce::TextButton fits { "FITS KICK" }, put { "ADD" }, fresh { "NEW" }, import { "IMPORT" }, keep { "SAVE" }, share { "EXPORT" }, undo { "UNDO" }, done { "DONE" };
+    juce::TextButton fits { "FITS KICK" }, put { "ADD" }, chop { "CHOP" }, fresh { "NEW" }, import { "IMPORT" }, keep { "SAVE" }, share { "EXPORT" }, undo { "UNDO" }, done { "DONE" };
     juce::String nameWas; juce::String aboutWas; int soundsSeen = -1, chosenSeen = -1, newsSeen = 0; juce::uint32 newsAt = 0; juce::String news;
 };

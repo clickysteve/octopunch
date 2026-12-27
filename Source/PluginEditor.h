@@ -2,6 +2,7 @@
 #include "Stage.h"
 #include "Mixer.h"
 #include "Builder.h"
+#include "Chopper.h"
 
 struct NotePicker : juce::Component
 {
@@ -113,12 +114,13 @@ public:
     void wear (int skin); int wearing = 0;                  // one of skins::names()
     std::function<void (std::unique_ptr<look::Look>)> onLook;
     Painted& drummer();         // whoever is playing just now
-    OctoPunchProcessor& proc; Stage stage; Asker asker; Mixer mixer; Builder builder { *this };
+    OctoPunchProcessor& proc; Stage stage; Asker asker; Mixer mixer; Builder builder { *this }; Chopper chopper { *this };
     juce::PopupMenu kitMenu(); juce::PopupMenu armMenu (int arm); juce::PopupMenu skinMenu();
     void turnKit (int by); void reroll (int arm);           // -1: the whole kit
     void browse (int arm, bool alongside); void browseFolder(); void browseKit(); void exportKit (const juce::String& name);
     using Chosen = std::function<void (const juce::File&)>; void pickFolder (Chosen); void pickKit (Chosen);
     void build (bool);          // open or close the kit builder
+    void pickLoop(); void pickMidi (const juce::String& name, std::function<void (const juce::File&)>);
     void show (juce::PopupMenu, juce::Component&);
     std::unique_ptr<SkinView> view;                         // null when it's Under the Sea
 private:
@@ -130,7 +132,7 @@ private:
     Picker through, channel;
     MenuBox kit; juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" }, folder { "FOLDER" }, shuffle { "SHUFFLE" }, undo { "UNDO" };
     juce::TextButton soundTab { "SOUND" }, mixerTab { "MIXER" }, buildTab { "BUILD" }, skin { "SKIN" }; std::vector<juce::Component*> soundParts;
-    int soundsSeen = -1, chosenSeen = -1; double last = 0, slow = 0, owed = 0;
+    int soundsSeen = -1, chosenSeen = -1, loopsSeen = 0; double last = 0, slow = 0, owed = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 

@@ -25,6 +25,7 @@ Builder::Builder (Board& x) : board (x), proc (x.proc)
     const auto button = [this] (juce::TextButton& b, const char* tip, std::function<void()> f) { addAndMakeVisible (b); b.setTooltip (tip); b.onClick = std::move (f); };
     button (fits, "Only show sounds that suit the chosen drum", [this] { filter(); }); fits.setClickingTogglesState (true);
     button (put, "Give what's selected to the chosen drum. Return does the same.", [this] { add (proc.chosen); });
+    button (chop, "Cut what's selected into slices, one for each hit, and deal them to the drums", [this] { const int i = sounds.getSelectedRow(); if (! juce::isPositiveAndBelow (i, (int) shown.size())) return; if (const auto& f = shown[(size_t) i]; f.sample != nullptr) board.chopper.open (f.sample); else board.chopper.open (f.file); });
     button (fresh, "Start again with nothing. UNDO brings it back.", [this] { proc.emptyKit(); });
     button (import, "Open a kit file, from here, The Breakery, DOWNBEAT or anything else that writes them", [this] { board.browseKit(); });
     button (keep, "Keep this kit, with its samples", [this] { save (false); });
@@ -56,7 +57,7 @@ void Builder::resized()
     const auto along = [&] (juce::Component& c, int w) { x -= w; c.setBounds (x, 14, w, 34); x -= 6; };
     along (done, 70); along (undo, 64); along (share, 80); along (keep, 62); along (import, 80); along (fresh, 56); name.setBounds (kLeft - 146, 14, x - kLeft + 146 - 4, 34); about.setBounds (kLeft - 146, 56, right - kLeft + 146, 30);
     from.setBounds (14, kTop, 256, 32); fits.setBounds (276, kTop, 146, 32); search.setBounds (14, kTop + 38, 408, 30);
-    sounds.setBounds (14, kTop + 74, 408, 546); put.setBounds (14, kTop + 626, 408, 34);
+    sounds.setBounds (14, kTop + 74, 408, 546); put.setBounds (14, kTop + 626, 322, 34); chop.setBounds (342, kTop + 626, 80, 34);
     for (int i = 0; i < rows.size(); ++i) rows[i]->setBounds (kLeft, kTop + i * kRow, right - kLeft, kRow - 3);
     aside.setBounds (kLeft, kTop + octo::kDrums * kRow + 17, right - kLeft, 114);
 }
@@ -122,7 +123,7 @@ void Builder::paintListBoxItem (int i, juce::Graphics& g, int w, int h, bool on)
     g.setColour (on ? p.words : p.wellWords); g.setFont (wordsOf (*this, 15)); g.drawFittedText (bare (f.name), 10, 0, w - 170, h, juce::Justification::centredLeft, 1, 0.75f);
     g.setColour ((on ? p.words : p.wellWords).withAlpha (0.7f)); g.setFont (wordsOf (*this, 13)); g.drawFittedText (f.note, w - 156, 0, 146, h, juce::Justification::centredRight, 1, 0.75f);
 }
-void Builder::selectedRowsChanged (int last) { put.setEnabled (sounds.getNumSelectedRows() > 0); if (juce::isPositiveAndBelow (last, (int) shown.size()) && sounds.isRowSelected (last)) { heard = last; hear (shown[(size_t) last]); } }
+void Builder::selectedRowsChanged (int last) { put.setEnabled (sounds.getNumSelectedRows() > 0); chop.setEnabled (sounds.getNumSelectedRows() == 1); if (juce::isPositiveAndBelow (last, (int) shown.size()) && sounds.isRowSelected (last)) { heard = last; hear (shown[(size_t) last]); } }
 void Builder::listBoxItemClicked (int i, const juce::MouseEvent& e) { if (i == heard && e.getNumberOfClicks() == 1 && juce::isPositiveAndBelow (i, (int) shown.size()) && ! proc.engine.audition.playing()) hear (shown[(size_t) i]); }
 void Builder::listBoxItemDoubleClicked (int, const juce::MouseEvent&) { add (proc.chosen); }
 void Builder::returnKeyPressed (int) { add (proc.chosen); }
@@ -186,7 +187,7 @@ void Builder::look_()
     if (const auto d = proc.baggage()->description; d != aboutWas) { aboutWas = d; about.setText (d, false); }
     if (const int n = proc.newsCount; n != newsSeen) { newsSeen = n; news = proc.news(); newsAt = juce::Time::getMillisecondCounter(); repaint (0, getHeight() - 40, getWidth(), 40); }
     else if (news.isNotEmpty() && juce::Time::getMillisecondCounter() - newsAt > 6000) { news.clear(); repaint (0, getHeight() - 40, getWidth(), 40); }
-    undo.setEnabled (proc.canGoBack()); put.setEnabled (sounds.getNumSelectedRows() > 0);
+    undo.setEnabled (proc.canGoBack()); put.setEnabled (sounds.getNumSelectedRows() > 0); chop.setEnabled (sounds.getNumSelectedRows() == 1);
     for (auto* r : rows)
     {
         const auto& e = proc.engine.seen[(size_t) r->arm]; if (const auto h = e.hits.load(); h != r->hits) { r->hits = h; r->lit = 6; r->repaint(); } else if (r->lit > 0 && --r->lit == 0) r->repaint();

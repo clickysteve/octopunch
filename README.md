@@ -54,6 +54,13 @@ Kits are single `.kit.zip` files with their samples inside, in Slop Factory's sh
 and DOWNBEAT. Whatever a kit holds beyond ten drums is kept, and is still there when it goes back. DAW projects carry their
 samples too.
 
+## Chop a break
+
+Drop a loop on the octopus. It finds the hits, works out which are kicks, snares and hats, and deals them to the drums, ghost notes and all. The break's own rhythm
+comes out as MIDI to drag into your DAW.
+
+![Chopping a break](docs/images/chop.png)
+
 ## Launchpad
 
 Play it, mix it and throw effects from a Novation Launchpad, the Mini [MK3] above all. [How it's laid out](docs/MANUAL.md#launchpad).

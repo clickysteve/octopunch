@@ -31,6 +31,8 @@ struct Sample : juce::ReferenceCountedObject
 
     Trim trim;
     Ptr with (const Trim&);                     // the same sound trimmed another way. It shares the audio, so there may be as many as you like.
+    Ptr untrimmed() { return whole != nullptr ? whole : Ptr (this); }        // all of the file
+    Ptr cut (int from, int to, const juce::String& name) const;               // that much of it, as a sound of its own. Not for the audio thread
     float loud = 0, peak = 0;                   // how loud the trimmed part sounds (mean square, weighted for the ear) and its highest point. 0: silent, or nobody listened
     void listen();                              // works those out; fromBytes() has done it already
 
@@ -41,6 +43,7 @@ struct Sample : juce::ReferenceCountedObject
     static Ptr fromBytes (juce::MemoryBlock&&, const juce::String& name, const juce::String& path, juce::String& why);
     static juce::String wildcard();             // "*.wav;*.aif..." for whatever this machine can read
     static bool looksReadable (const juce::File&);
+    static double secondsOf (const juce::File&);      // 0 if it can't be read. Only the start of it is
 private:
     struct Heard { int block = 1; std::vector<float> power, peak; };      // every few milliseconds, so that a new trim needn't go through the whole file
     std::shared_ptr<const Heard> heard;
@@ -80,9 +83,11 @@ public:
     void tidy();                    // message thread, now and then
     void render (float* left, float* right, int n, double sampleRate) noexcept;       // audio thread: adds to what is there
     bool playing() const { return on.load(); }
+    double where() const { return at.load(); }                // how far through the file it is, 0..1
 private:
-    juce::SpinLock lock; Sample::Ptr next; std::atomic<bool> changed { false }, on { false };
+    juce::SpinLock lock; Sample::Ptr next; std::atomic<bool> changed { false }, on { false }; std::atomic<double> at { 0 };
     juce::ReferenceCountedArray<Sample> kept;       // holds one of each, so the audio thread never deletes one
     Sample::Ptr now, after; double pos = 0; float fade = 1;
+    double first() const { return now != nullptr ? (double) now->trim.start * now->length() : 0.0; }
 };
 } // namespace octo

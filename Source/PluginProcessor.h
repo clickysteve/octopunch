@@ -4,6 +4,7 @@
 #include "KitFile.h"
 #include "FactoryKits.h"
 #include "Crate.h"
+#include "Chop.h"
 #include "Launchpad.h"
 
 // Where things are kept on disk. The tests point these somewhere else.
@@ -89,6 +90,12 @@ public:
     void audition (octo::Sample::Ptr);                                  // hear it without putting it in the kit
     void auditionFile (const juce::File&);
 
+    // Chopping. Listening to it takes a moment, so what was found comes back later. The kit only changes with chopUp(), which is one step for UNDO.
+    using TakenApart = std::function<void (std::shared_ptr<octo::Break>, juce::String why)>;
+    void takeApart (const juce::File&, TakenApart); void takeApart (octo::Sample::Ptr, TakenApart);
+    void chopUp (octo::Sample::Ptr, const std::vector<octo::Slice>&);       // drums with no slices, and locked ones, stay as they are
+    juce::File loopDropped() const { return loop_; } std::atomic<int> loopsDropped { 0 };       // one loop by itself, for the window to ask about
+
     // The crate
     octo::Crate crate;
     void openCrate (const juce::File&);
@@ -152,7 +159,7 @@ private:
     std::vector<Moment> moments; juce::uint32 stamp = 0;            // stamp: changes whenever moments does
     struct { juce::String what; juce::uint32 stamp = 0, at = 0; bool added = false; } touched;
     juce::CriticalSection words; juce::String kitName_, news_; std::shared_ptr<const octo::Baggage> baggage_ { std::make_shared<octo::Baggage>() };
-    juce::File crateFolder_; bool shuffleWhenReady = false;
+    juce::File crateFolder_, loop_; bool shuffleWhenReady = false;
     std::array<int, octo::kDrums> asked {};      // so a slow load can't land on top of a newer one
     int listening = 0; juce::Random dice;
     juce::ThreadPool pool { juce::ThreadPoolOptions{}.withThreadName ("Octo Punch loader").withNumberOfThreads (1) };

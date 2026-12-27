@@ -13,6 +13,8 @@ static juce::AudioFormatManager& formats()
 juce::String Sample::wildcard() { return formats().getWildcardForAllFormats(); }
 bool Sample::looksReadable (const juce::File& f) { return formats().findFormatForFileExtension (f.getFileExtension()) != nullptr; }
 
+double Sample::secondsOf (const juce::File& f) { const std::unique_ptr<juce::AudioFormatReader> r (formats().createReaderFor (f)); return r != nullptr && r->sampleRate > 0 ? (double) r->lengthInSamples / r->sampleRate : 0; }
+
 juce::String Sample::extension() const
 {
     const auto* d = static_cast<const char*> (file().getData());
@@ -83,6 +85,22 @@ Sample::Ptr Sample::with (const Trim& t)
     if (length() > 0) s->audio.setDataToReferTo (const_cast<float* const*> (audio.getArrayOfReadPointers()), audio.getNumChannels(), length());      // nobody ever writes to it
     s->measure();
     return s;
+}
+
+Sample::Ptr Sample::cut (int from, int to, const juce::String& called) const
+{
+    from = juce::jlimit (0, juce::jmax (0, length() - 1), from); to = juce::jlimit (from, length(), to); const int n = to - from, channels = audio.getNumChannels(); if (n < 1) return nullptr;
+    juce::AudioBuffer<float> b (channels, n); for (int c = 0; c < channels; ++c) b.copyFrom (c, 0, audio, c, from, n);
+    // Too short to hear, and long enough not to click.
+    if (from > 0) b.applyGainRamp (0, juce::jmin (n, (int) (rate * 0.0004)), 0, 1);
+    if (to < length()) { const int out = juce::jmin (n, (int) (rate * 0.002)); b.applyGainRamp (n - out, out, 1, 0); }
+    juce::MemoryBlock file_;
+    {
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::MemoryOutputStream> (file_, false); const bool over = b.getMagnitude (0, n) > 1;      // a float file may go past full scale
+        const auto w = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (rate).withNumChannels (channels).withBitsPerSample (over ? 32 : 24));
+        if (w == nullptr || ! w->writeFromAudioSampleBuffer (b, 0, n)) return nullptr;
+    }
+    juce::String why; return fromBytes (std::move (file_), called, path, why);
 }
 
 // The two filters of ITU-R BS.1770, which stand in for an ear: a lift at the top, and less of the very bottom.
@@ -169,18 +187,19 @@ void Audition::tidy() { for (int i = kept.size(); --i >= 0;) if (kept.getObjectP
 void Audition::render (float* left, float* right, int n, double rate) noexcept
 {
     if (changed.load (std::memory_order_acquire))
-        if (const juce::SpinLock::ScopedTryLockType sl (lock); sl.isLocked()) { after = next; next = nullptr; changed = false; if (now == nullptr) { now = after; after = nullptr; pos = 0; fade = 1; } else fade = juce::jmin (fade, 0.999f); }
+        if (const juce::SpinLock::ScopedTryLockType sl (lock); sl.isLocked()) { after = next; next = nullptr; changed = false; if (now == nullptr) { now = after; after = nullptr; pos = first(); fade = 1; } else fade = juce::jmin (fade, 0.999f); }
     const float down = (float) (1.0 / (0.004 * rate));
     for (int i = 0; i < n && now != nullptr; ++i)
     {
-        const auto& s = *now; const int at = (int) pos, last = s.length() - 1;
+        const auto& s = *now; const int at = (int) pos, last = juce::jmin (s.length() - 1, (int) std::ceil (s.trim.end * (float) s.length()));
         if (fade < 1) fade -= down;                 // on its way out, because something else was picked
-        if (at >= last || fade <= 0) { now = after; after = nullptr; pos = 0; fade = 1; if (now == nullptr) break; --i; continue; }
-        const float f = (float) (pos - at), g = 0.8f * fade;
+        if (at >= last || fade <= 0) { now = after; after = nullptr; pos = first(); fade = 1; if (now == nullptr) break; --i; continue; }
+        const float f = (float) (pos - at), g = 0.8f * fade * juce::jmin (1.0f, (float) (last - at) / (0.002f * (float) s.rate));       // no click where a trimmed one ends
         const auto read = [&] (int c) { const auto* d = s.audio.getReadPointer (c); return d[at] + f * (d[at + 1] - d[at]); };
         left[i] += g * read (0); right[i] += g * read (s.audio.getNumChannels() - 1);
         pos += s.rate / rate;
     }
+    if (now != nullptr) this->at.store (pos / now->length(), std::memory_order_relaxed);
     on.store (now != nullptr, std::memory_order_relaxed);
 }
 } // namespace octo
