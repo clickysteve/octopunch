@@ -36,6 +36,21 @@ Up to eight variations, played in turn, at random or by velocity · start and en
 drive, crush · random pitch and start · choke groups · overlap · one-shot, held or looped · mute, solo, lock · two MIDI notes ·
 its own stereo output
 
+## Skins
+
+Five looks for the same instrument: under the sea, a boxing ring where every hit is a punch, and a print sheet in
+tangerine, red or all colours. **SKIN** switches between them.
+
+![Fight night](docs/images/fight-night.png)
+![Print sheet](docs/images/print-sheet.png)
+
+## The mixer
+
+A fader and meter for every arm, three effects to share (echo in time with your DAW, reverb, and parallel compression), and Loop
+Saboteur's output stages, on the whole kit or on one arm at a time.
+
+![The mixer](docs/images/mixer.png)
+
 Kits are single `.kit.zip` files with their samples inside, in Slop Factory's shared format, so they also open in The Breakery
 and DOWNBEAT. DAW projects carry their samples too.
 

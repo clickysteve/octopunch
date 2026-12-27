@@ -1,37 +1,6 @@
 #pragma once
 #include "Stage.h"
-
-struct Knob : juce::Component
-{
-    Knob (OctoPunchProcessor&, const juce::String& id, const juce::String& label, const juce::String& tip);
-    void attach (const juce::String& id);
-    void resized() override;
-    void paint (juce::Graphics&) override;
-    void tint (juce::Colour);
-    juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-    float ghost = -1;       // where a MIDI controller has taken it, 0..1, when that isn't where the knob is
-private:
-    OctoPunchProcessor& proc; juce::String label;
-    std::unique_ptr<juce::SliderParameterAttachment> attachment;
-};
-
-struct Picker : juce::Component
-{
-    Picker (OctoPunchProcessor&, const juce::String& id, const juce::String& label, const juce::String& tip);
-    void resized() override { box.setBounds (0, 17, getWidth(), getHeight() - 17); }
-    void paint (juce::Graphics&) override;
-    void attach (const juce::String& id);
-    juce::ComboBox box;
-private:
-    OctoPunchProcessor& proc; juce::String label; std::unique_ptr<juce::ComboBoxParameterAttachment> attachment;
-};
-
-// A combo box whose list is made when it is opened, with whatever is wanted in it.
-struct MenuBox : juce::ComboBox
-{
-    std::function<juce::PopupMenu()> menu;
-    void showPopup() override;
-};
+#include "Mixer.h"
 
 struct NotePicker : juce::Component
 {
@@ -64,16 +33,6 @@ private:
     juce::Rectangle<int> card() const { return getLocalBounds().withSizeKeepingCentre (430, 178); }
     void open (const juce::String& title, Done); void looked();
     juce::String title_, note; Done done; std::function<std::pair<juce::String, juce::String> (const juce::String&)> look_;
-};
-
-// Mute, solo, lock and reverse: a letter or a padlock that lights up.
-struct Switch : juce::Button
-{
-    Switch (const juce::String& name, const juce::String& face_, juce::Colour lit_) : juce::Button (name), face (face_), lit (lit_) { setClickingTogglesState (true); }
-    void attach (juce::RangedAudioParameter& p) { attachment.reset(); attachment = std::make_unique<juce::ButtonParameterAttachment> (p, *this); }
-    void paintButton (juce::Graphics&, bool over, bool down) override;
-private:
-    juce::String face; juce::Colour lit; std::unique_ptr<juce::ButtonParameterAttachment> attachment;
 };
 
 // One arm at a glance: what it's holding, how loud, and whether it may.
@@ -121,32 +80,38 @@ private:
     OctoPunchProcessor& proc; bool dropping = false; int holding = -1; juce::uint32 hitsWere = 0; float headWas = -2;
 };
 
+class SkinView;
 class Board : public juce::Component
 {
 public:
     static constexpr int W = 1120, H = 800, kCards = 452, kPanel = 552;
-    explicit Board (OctoPunchProcessor&);
+    explicit Board (OctoPunchProcessor&); ~Board() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override { grabKeyboardFocus(); }
     void choose (int arm);
     void askToSave();
+    void showMixer (bool);      // or the chosen arm's sound
     void look_();               // everything that has to keep up with the processor
-    Stage stage; Asker asker;
-    juce::PopupMenu kitMenu(); juce::PopupMenu armMenu (int arm);
-private:
-    void frame(); juce::VBlankAttachment screen { this, [this] { frame(); } };
-    void turnKit (int by);
+    void wear (int skin); int wearing = 0;                  // one of skins::names()
+    std::function<void (std::unique_ptr<look::Look>)> onLook;
+    Painted& drummer();         // whoever is playing just now
+    OctoPunchProcessor& proc; Stage stage; Asker asker; Mixer mixer;
+    juce::PopupMenu kitMenu(); juce::PopupMenu armMenu (int arm); juce::PopupMenu skinMenu();
+    void turnKit (int by); void reroll (int arm);           // -1: the whole kit
     void browse (int arm, bool alongside); void browseFolder(); void browseKit(); void exportKit();
     void show (juce::PopupMenu, juce::Component&);
-    OctoPunchProcessor& proc;
+    std::unique_ptr<SkinView> view;                         // null when it's Under the Sea
+private:
+    void frame(); juce::VBlankAttachment screen { this, [this] { frame(); } };
     juce::OwnedArray<Card> cards; juce::OwnedArray<Knob> armKnobs, macros; juce::OwnedArray<Picker> armPickers;
     Wave wave; NotePicker note, also;
     Switch reverse { "Reverse", "REVERSE", look::mustard }, limit { "Soft limit", "SOFT LIMIT", look::mustard };
     juce::TextButton load { "LOAD" }, roll { "ANOTHER" };
     Picker through, channel;
     MenuBox kit; juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" }, folder { "FOLDER" }, shuffle { "SHUFFLE" }, undo { "UNDO" };
+    juce::TextButton soundTab { "SOUND" }, mixerTab { "MIXER" }, skin { "SKIN" }; std::vector<juce::Component*> soundParts;
     int soundsSeen = -1, chosenSeen = -1; double last = 0, slow = 0, owed = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 };
@@ -158,7 +123,7 @@ public:
     ~OctoPunchEditor() override { setLookAndFeel (nullptr); }
     void resized() override { board.setTransform (juce::AffineTransform::scale ((float) getWidth() / Board::W)); board.setBounds (0, 0, Board::W, Board::H); }
     void paint (juce::Graphics& g) override { g.fillAll (look::panel); }
-    look::Look laf;
+    std::unique_ptr<look::Look> laf;
     Board board;
 private:
     juce::TooltipWindow tips { this, 700 };

@@ -2,12 +2,13 @@
 
 namespace octo
 {
+static constexpr double kLongestEcho = 3.0;     // seconds
 static inline float clip01 (float x) { return juce::jlimit (0.0f, 1.0f, x); }
 
 // Louder in, squarer out. Quiet drives fade in, so 0 is nothing at all.
 static inline float shape (float x, float pre, float post, float mix) { return x + mix * (std::tanh (x * pre) * post - x); }
 
-Engine::Engine() { for (auto& c : cc) c = -1; prepare (44100); }
+Engine::Engine() { for (auto& c : cc) c = -1; for (auto& e : effectLoud) e = 0; prepare (44100); }
 
 void Engine::prepare (double rate)
 {
@@ -17,14 +18,16 @@ void Engine::prepare (double rate)
     cave.setSampleRate (sr);
     juce::Reverb::Parameters p; p.roomSize = 0.86f; p.damping = 0.75f; p.wetLevel = 0; p.dryLevel = 1; p.width = 1;
     cave.setParameters (p);
-    through.prepare (sr);
+    through.prepare (sr); for (auto& b : buses) b.through.prepare (sr);
+    tape.assign ((size_t) (sr * kLongestEcho + 8) * 2, 0.0f); hall.setSampleRate (sr);
     reset();
 }
 
 void Engine::reset()
 {
     for (auto& v : voices) stop (v);
-    for (auto& b : buses) { b.filter = {}; b.held = {}; b.holdCount = 0; b.busy = b.was = false; }
+    for (auto& b : buses) { b.filter = {}; b.held = {}; b.holdCount = 0; b.busy = b.was = false; b.send = {}; b.gate = 0; b.through.reset(); }
+    std::fill (tape.begin(), tape.end(), 0.0f); tapeAt = 0; tapeBack = 0; tapeTop = tapeRumble = {}; hall.reset(); smashEnv = 0; giveBack = {}; for (auto& q : quiet) q = 1 << 30; for (auto& e : effectLoud) e = 0;
     deep = {}; deeper = {}; inkLow = {}; inkHeld = {}; inkCount = 0;
     std::fill (water.begin(), water.end(), 0.0f); waterAt = 0;
     env = 0; cave.reset(); caveWet = false; through.reset(); turn = {};
@@ -194,6 +197,91 @@ void Engine::dirty (Bus& b, const ArmSettings& a, int n)
     }
 }
 
+// An arm's own output stage. Some of them hiss, so it only runs while there is something to hear, and closes softly afterwards.
+void Engine::colour (Bus& b, int mode, int n)
+{
+    b.through.setTarget (mode, 1.0f, 0.8f);
+    if (mode == 0 && b.through.getMode() == 0 && b.gate == 0) { return; }
+    const float open = (float) (1 / (0.002 * sr)), close = (float) (1 / (0.25 * sr));
+    for (size_t i = 0; i < (size_t) n; ++i)
+    {
+        b.gate = b.busy ? juce::jmin (1.0f, b.gate + open) : juce::jmax (0.0f, b.gate - close);
+        const float l = b.x[0][i], r = b.x[1][i];
+        b.through.process (b.x[0][i], b.x[1][i]);
+        b.x[0][i] = l + b.gate * (b.x[0][i] - l); b.x[1][i] = r + b.gate * (b.x[1][i] - r);
+    }
+}
+
+// Echo, cave and smash: whatever the arms send them, added to the mix. Each rests once it has died away.
+void Engine::effects (float* l, float* r, int n)
+{
+    const auto& m = s.master; float* const out[2] { l, r };
+    const std::array<float, kEffects> levels { m.echoLevel, m.caveLevel, m.smashLevel };
+    const float fall = std::exp (-(float) n / (float) (0.12 * sr));
+    for (size_t e = 0; e < kEffects; ++e)
+    {
+        auto& x = sent[e]; float in = 0, back = 0;
+        for (const auto& c : x) for (int i = 0; i < n; ++i) in = juce::jmax (in, std::abs (c[(size_t) i]));
+        if (in > 1e-6f)
+        {
+            if (quiet[e] > (int) (kLongestEcho * sr) + n) giveBack[e] = levels[e];       // it was asleep
+            quiet[e] = 0;
+        }
+        if (quiet[e] <= (int) (kLongestEcho * sr) + n)
+        {
+            if (e == kEcho)
+            {
+                const int half = (int) tape.size() / 2;
+                const double want = juce::jlimit (32.0, (double) half - 4, m.echoSecs * sr), chase = 1 - std::exp (-1 / (0.06 * sr));
+                if (tapeBack <= 0 || (quiet[e] == 0 && effectLoud[e].load (std::memory_order_relaxed) < 1e-5f)) tapeBack = want;
+                const float dark = 1 - std::exp (-6.2832f * 4200 / (float) sr), rumble = 1 - std::exp (-6.2832f * 110 / (float) sr), again = juce::jmin (0.96f, m.echoRepeats);
+                for (int i = 0; i < n; ++i)
+                {
+                    tapeBack += chase * (want - tapeBack);       // the heads slide, so a new time bends the pitch on the way
+                    double p = tapeAt - tapeBack; if (p < 0) p += half;
+                    const int j = juce::jmin (half - 1, (int) p); const float f = (float) (p - j);
+                    for (size_t c = 0; c < 2; ++c)
+                    {
+                        float* line = tape.data() + (int) c * half;
+                        const float y = line[j] + f * (line[j + 1 < half ? j + 1 : 0] - line[j]);
+                        tapeTop[c] += dark * (y - tapeTop[c]); tapeRumble[c] += rumble * (tapeTop[c] - tapeRumble[c]);
+                        line[tapeAt] = x[c][(size_t) i] + std::tanh ((tapeTop[c] - tapeRumble[c]) * again);
+                        x[c][(size_t) i] = y;
+                    }
+                    if (++tapeAt >= half) tapeAt = 0;
+                }
+            }
+            else if (e == kCave)
+            {
+                juce::Reverb::Parameters p; p.roomSize = 0.35f + 0.62f * m.caveSize; p.damping = 0.95f - 0.9f * m.caveTone; p.wetLevel = 0.55f; p.dryLevel = 0; p.width = 1;
+                hall.setParameters (p); hall.processStereo (x[0].data(), x[1].data(), n);
+            }
+            else        // squashed flat and driven, to sit underneath the real thing
+            {
+                const float up = 1 - std::exp (-1 / (float) (0.0008 * sr)), down = 1 - std::exp (-1 / (float) ((0.35 - 0.31 * m.smashPump) * sr));
+                const float pre = 1 + m.smashGrit * m.smashGrit * 14, post = 1 / std::pow (pre, 0.5f);
+                for (size_t i = 0; i < (size_t) n; ++i)
+                {
+                    const float level = juce::jmax (std::abs (x[0][i]), std::abs (x[1][i]));
+                    smashEnv += (level > smashEnv ? up : down) * (level - smashEnv);
+                    const float g = 0.5f / juce::jmax (0.035f, smashEnv);        // everything over -29 dB comes out as loud as everything else
+                    for (auto& c : x) c[i] = std::tanh (c[i] * g * pre) * post;
+                }
+            }
+            const float step = (levels[e] - giveBack[e]) / (float) n;
+            for (int i = 0; i < n; ++i)
+            {
+                giveBack[e] += step;
+                for (size_t c = 0; c < 2; ++c) { const float y = x[c][(size_t) i] * giveBack[e]; back = juce::jmax (back, std::abs (x[c][(size_t) i])); out[c][i] += y; }
+            }
+            giveBack[e] = levels[e];
+            quiet[e] = back > 1e-5f || in > 1e-6f ? 0 : quiet[e] + n;
+            back *= levels[e];
+        }
+        effectLoud[e].store (juce::jmax (back, effectLoud[e].load (std::memory_order_relaxed) * fall), std::memory_order_relaxed);
+    }
+}
+
 void Engine::master (float* l, float* r, int n)
 {
     const auto& m = s.master;
@@ -258,7 +346,7 @@ void Engine::master (float* l, float* r, int n)
     }
     squeezedDb.store (most, std::memory_order_relaxed);
 
-    through.setTarget (m.through, 1.0f, 0.8f);
+    through.setTarget (m.through, 1.0f, m.amount);
     if (m.through != 0 || through.getMode() != 0) for (int i = 0; i < n; ++i) through.process (l[i], r[i]);
 
     const float step = (m.level - outGain) / (float) n;
@@ -311,7 +399,7 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
         }
         render (done, size);
 
-        std::array<float, kChunk> mixL {}, mixR {};
+        std::array<float, kChunk> mixL {}, mixR {}; for (auto& e : sent) for (auto& c : e) c.fill (0);
         for (size_t i = 0; i < kArms; ++i)
         {
             auto& b = buses[i]; const auto& a = s.arm[i];
@@ -319,8 +407,8 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
             float peak = 0;
             if (b.busy || b.was)
             {
-                if (! b.was) { b.gl = tl; b.gr = tr; b.filter = {}; b.held = {}; b.holdCount = 1e6f; }
-                dirty (b, a, size);
+                if (! b.was) { b.gl = tl; b.gr = tr; b.send = { a.echo, a.cave, a.smash }; b.filter = {}; b.held = {}; b.holdCount = 1e6f; }
+                dirty (b, a, size); colour (b, a.through, size);
                 const float sl = (tl - b.gl) / (float) size, sr_ = (tr - b.gr) / (float) size;
                 for (size_t j = 0; j < (size_t) size; ++j)
                 {
@@ -330,6 +418,14 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
                 }
                 const bool out = a.ownOut && own[i][0] != nullptr;
                 if (! out) for (size_t j = 0; j < (size_t) size; ++j) { mixL[j] += b.x[0][j]; mixR[j] += b.x[1][j]; }
+                const std::array<float, kEffects> sends { a.echo, a.cave, a.smash };
+                for (size_t e = 0; e < kEffects; ++e)
+                    if (sends[e] > 0 || b.send[e] > 0)
+                    {
+                        const float step = (sends[e] - b.send[e]) / (float) size;
+                        for (size_t j = 0; j < (size_t) size; ++j) { b.send[e] += step; for (size_t c = 0; c < 2; ++c) sent[e][c][j] += b.x[c][j] * b.send[e]; }
+                        b.send[e] = sends[e];
+                    }
                 b.was = b.busy || peak > 1e-5f;      // let a ringing filter finish
             }
             if (own[i][0] != nullptr)
@@ -337,6 +433,7 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
                 { if (a.ownOut) juce::FloatVectorOperations::copy (o + at, b.x[c].data(), size); else juce::FloatVectorOperations::clear (o + at, size); }
             seen[i].loud.store (juce::jmax (peak, seen[i].loud.load (std::memory_order_relaxed) * meterFall), std::memory_order_relaxed);
         }
+        effects (mixL.data(), mixR.data(), size);
         master (mixL.data(), mixR.data(), size);
         juce::FloatVectorOperations::copy (left + at, mixL.data(), size);
         juce::FloatVectorOperations::copy (right + at, mixR.data(), size);

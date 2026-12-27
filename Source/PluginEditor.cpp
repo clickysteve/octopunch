@@ -1,10 +1,11 @@
 #include "PluginEditor.h"
+#include "Skin.h"
 using namespace look;
 using juce::String;
 
 static juce::RangedAudioParameter& param (OctoPunchProcessor& p, const String& id) { auto* q = p.apvts.getParameter (id); jassert (q != nullptr); return *q; }
 static String bare (const String& n) { const auto e = n.fromLastOccurrenceOf (".", false, false); return n.contains (".") && e.length() <= 4 ? n.upToLastOccurrenceOf (".", false, false) : n; }   // without the .wav
-static void smallCaps (juce::Graphics& g, const String& s, juce::Rectangle<int> r, juce::Justification j) { g.setColour (mustard); g.setFont (font (13, true)); g.drawText (s, r, j, false); }
+static void smallCaps (juce::Graphics& g, const juce::Component& c, const String& s, juce::Rectangle<int> r, juce::Justification j) { g.setColour (paintOf (c).label); g.setFont (wordsOf (c, wornBy (c) != nullptr ? wornBy (c)->small() : 13, true)); g.drawText (s, r, j, false); }
 
 Knob::Knob (OctoPunchProcessor& p, const String& id, const String& l, const String& tip) : proc (p), label (l)
 {
@@ -25,7 +26,7 @@ void Knob::tint (juce::Colour c) { slider.getProperties().set ("tint", (juce::in
 void Knob::resized() { slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, getWidth(), 19); slider.setBounds (getLocalBounds().withTrimmedTop (17)); }
 void Knob::paint (juce::Graphics& g)
 {
-    smallCaps (g, label, getLocalBounds().removeFromTop (17), juce::Justification::centred);
+    smallCaps (g, *this, label, getLocalBounds().removeFromTop (17), juce::Justification::centred);
     if (ghost >= 0)
     {
         const auto a = slider.getBounds().withTrimmedBottom (19).toFloat(); const float r = juce::jmin (a.getWidth(), a.getHeight()) * 0.5f + 1, at = juce::MathConstants<float>::pi * (1.22f + 1.56f * ghost);
@@ -39,7 +40,7 @@ Picker::Picker (OctoPunchProcessor& p, const String& id, const String& l, const 
     addAndMakeVisible (box); attach (id);
 }
 void Picker::attach (const String& id) { attachment.reset(); attachment = std::make_unique<juce::ComboBoxParameterAttachment> (param (proc, id), box); }
-void Picker::paint (juce::Graphics& g) { smallCaps (g, label, { 1, 0, getWidth(), 16 }, juce::Justification::centredLeft); }
+void Picker::paint (juce::Graphics& g) { smallCaps (g, *this, label, { 1, 0, getWidth(), 16 }, juce::Justification::centredLeft); }
 
 void MenuBox::showPopup()
 {
@@ -66,7 +67,7 @@ NotePicker::NotePicker (OctoPunchProcessor& p, bool second) : proc (p), also (se
         return m;
     };
 }
-void NotePicker::paint (juce::Graphics& g) { smallCaps (g, also ? "ALSO" : "NOTE", { 1, 0, getWidth(), 16 }, juce::Justification::centredLeft); }
+void NotePicker::paint (juce::Graphics& g) { smallCaps (g, *this, also ? "ALSO" : "NOTE", { 1, 0, getWidth(), 16 }, juce::Justification::centredLeft); }
 void NotePicker::show()
 {
     if (learning >= 0 && learning != proc.chosen) learning = -1;
@@ -125,25 +126,15 @@ void Asker::paint (juce::Graphics& g)
 {
     g.fillAll (ink.withAlpha (0.6f));
     const auto c = card().toFloat();
-    g.setColour (cream); g.fillRoundedRectangle (c, 7); g.setColour (ink); g.drawRoundedRectangle (c, 7, 3);
+    const auto& p = paintOf (*this); g.setColour (p.face); g.fillRoundedRectangle (c, 7); g.setColour (p.edge); g.drawRoundedRectangle (c, 7, 3);
     auto t = card().reduced (22, 16);
-    g.setFont (font (19, true)); g.drawFittedText (title_, field.isVisible() ? t.removeFromTop (28) : t.withTrimmedBottom (40), juce::Justification::centredLeft, 3);
-    if (note.isNotEmpty()) { g.setColour (yes.isEnabled() && yes.getButtonText() == "SAVE" ? ink : red.darker (0.25f)); g.setFont (font (15)); g.drawFittedText (note, field.getBounds().translated (0, 34).withHeight (20), juce::Justification::centredLeft, 1); }
+    g.setColour (p.words); g.setFont (wordsOf (*this, 19, true)); g.drawFittedText (title_, field.isVisible() ? t.removeFromTop (28) : t.withTrimmedBottom (40), juce::Justification::centredLeft, 3);
+    if (note.isNotEmpty()) { g.setColour (yes.isEnabled() && yes.getButtonText() == "SAVE" ? p.words : p.alarm.darker (0.25f)); g.setFont (wordsOf (*this, 15)); g.drawFittedText (note, field.getBounds().translated (0, 34).withHeight (20), juce::Justification::centredLeft, 1); }
 }
 
 void Switch::paintButton (juce::Graphics& g, bool over, bool down)
 {
-    const auto r = getLocalBounds().toFloat().reduced (1); const bool on = getToggleState();
-    g.setColour (on ? lit : over || down ? juce::Colours::white : cream); g.fillRoundedRectangle (r, 4);
-    g.setColour (ink); g.drawRoundedRectangle (r, 4, hasKeyboardFocus (true) ? 2.5f : 1.5f);
-    if (face == "lock")
-    {
-        const auto c = r.getCentre(); juce::Path hoop; const float lift = on ? 0 : -2.5f;
-        hoop.startNewSubPath (c.x - 3.6f, c.y + 1); hoop.lineTo (c.x - 3.6f, c.y - 3 + lift); hoop.addCentredArc (c.x, c.y - 3 + lift, 3.6f, 4, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi); if (on) hoop.lineTo (c.x + 3.6f, c.y + 1);
-        g.strokePath (hoop, pen (2)); g.fillRoundedRectangle (c.x - 6, c.y - 0.5f, 12, 8.5f, 2);
-        return;
-    }
-    g.setColour (on && lit == red ? cream : ink); g.setFont (font (getHeight() > 24 ? 14.0f : 15.0f, true)); g.drawFittedText (face, getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.8f);
+    if (auto* l = dynamic_cast<Look*> (&getLookAndFeel())) l->drawToggle (g, *this, face, l->toggleColour (lit), over || down);
 }
 
 // ---------- cards ----------
@@ -190,8 +181,8 @@ void Card::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu()) { if (onMenu) onMenu (arm); return; }
     proc.engine.tap (arm, 0.85f);
 }
-static juce::Array<juce::File> asFiles (const juce::StringArray& s) { juce::Array<juce::File> f; for (auto& n : s) f.add (juce::File (n)); return f; }
-static bool anySound (const juce::Array<juce::File>& a) { return std::any_of (a.begin(), a.end(), [] (auto& f) { return ! f.isDirectory() && octo::Sample::looksReadable (f); }); }
+juce::Array<juce::File> asFiles (const juce::StringArray& s) { juce::Array<juce::File> f; for (auto& n : s) f.add (juce::File (n)); return f; }
+bool anySound (const juce::Array<juce::File>& a) { return std::any_of (a.begin(), a.end(), [] (auto& f) { return ! f.isDirectory() && octo::Sample::looksReadable (f); }); }
 void Card::filesDropped (const juce::StringArray& s, int, int)
 {
     dropping = false; repaint(); if (onChoose) onChoose (arm);
@@ -216,19 +207,19 @@ void Wave::look_()
 }
 void Wave::paint (juce::Graphics& g)
 {
-    const int arm = proc.chosen; const auto t = proc.takes (arm); const auto col = octo::armColour (arm);
+    const int arm = proc.chosen; const auto t = proc.takes (arm); const auto col = armOf (*this, arm); const auto& p = paintOf (*this);
     const auto r = picture().toFloat().reduced (1);
-    g.setColour (dropping ? panelLight : ink); g.fillRoundedRectangle (r, 6);
-    if (t == nullptr) { g.setColour (cream); g.setFont (font (18, true)); g.drawFittedText ("Drop a sample here,\nor click to find one", picture().reduced (20), juce::Justification::centred, 2); g.setColour (mustard); g.drawRoundedRectangle (r, 6, 2); }
+    g.setColour (dropping ? p.wellLit : p.well); g.fillRoundedRectangle (r, p.round > 0 ? 6.0f : 0.0f);
+    if (t == nullptr) { g.setColour (p.wellWords); g.setFont (wordsOf (*this, 18, true)); g.drawFittedText ("Drop a sample here,\nor click to find one", picture().reduced (20), juce::Justification::centred, 2); g.setColour (p.handle); g.drawRoundedRectangle (r, p.round > 0 ? 6.0f : 0.0f, 2); }
     else
     {
         const octo::Sample::Ptr s = t->list[juce::jlimit (0, t->list.size() - 1, shown)];
         const float from = xOf (proc.value (arm, "start")), to = xOf (proc.value (arm, "end")), mid = r.getCentreY() + 9, tall = r.getHeight() * 0.5f - 13;
         const float a = juce::jmin (from, to), b = juce::jmax (from, to); const int n = (int) s->shape.size();
-        const auto bright = col.interpolatedWith (cream, 0.25f);
+        const auto bright = col.interpolatedWith (p.wellWords, 0.25f);
         const bool back = proc.value (arm, "reverse") > 0.5f;
         float hi = mid, lo = mid;
-        g.setColour (panelLight); g.fillRect (juce::Rectangle<float> (a, r.getY() + 2, b - a, r.getHeight() - 4));
+        g.setColour (p.wellLit); g.fillRect (juce::Rectangle<float> (a, r.getY() + 2, b - a, r.getHeight() - 4));
         for (int x = 8; x < picture().getWidth() - 8 && n > 0; ++x)
         {
             const auto v = s->shape[(size_t) juce::jlimit (0, n - 1, (int) ((float) (x - 8) / (float) (picture().getWidth() - 16) * (float) n))];
@@ -240,21 +231,21 @@ void Wave::paint (juce::Graphics& g)
         }
         for (int k = 0; k < 2; ++k)
         {
-            const float x = k == 0 ? from : to; g.setColour (mustard); g.fillRect (x - 1.25f, r.getY() + 2, 2.5f, r.getHeight() - 4);
+            const float x = k == 0 ? from : to; g.setColour (p.handle); g.fillRect (x - 1.25f, r.getY() + 2, 2.5f, r.getHeight() - 4);
             juce::Path flag; const float d = k == 0 ? 1.0f : -1.0f; flag.addTriangle (x, r.getBottom() - 16, x + d * 13, r.getBottom() - 9, x, r.getBottom() - 2); g.fillPath (flag);
         }
-        if (const float h = proc.engine.seen[(size_t) arm].head.load(); h >= 0) { g.setColour (juce::Colours::white); g.fillRect (xOf (h * 100) - 1, r.getY() + 2, 2.0f, r.getHeight() - 4); }
-        g.setFont (font (15, true)); g.setColour (cream);
+        if (const float h = proc.engine.seen[(size_t) arm].head.load(); h >= 0) { g.setColour (p.wellWords); g.fillRect (xOf (h * 100) - 1, r.getY() + 2, 2.0f, r.getHeight() - 4); }
+        g.setFont (wordsOf (*this, 15, true)); g.setColour (p.wellWords);
         g.drawFittedText (s->missing() ? "Missing: " + s->name : bare (s->name) + "   " + String (s->seconds(), s->seconds() < 10 ? 2 : 1) + " s" + (back ? "   backwards" : ""), picture().reduced (16, 5).removeFromTop (20).withTrimmedRight (30), juce::Justification::centredLeft, 1, 0.8f);
-        const auto x = bin().toFloat(); g.setColour (cream); g.fillRoundedRectangle (x, 4); g.setColour (red); g.drawLine (x.getX() + 7, x.getY() + 7, x.getRight() - 7, x.getBottom() - 7, 3); g.drawLine (x.getRight() - 7, x.getY() + 7, x.getX() + 7, x.getBottom() - 7, 3);
-        g.setColour (dropping ? mustard : ink); g.drawRoundedRectangle (r, 6, 2);
+        const auto x = bin().toFloat(); g.setColour (p.chip); g.fillRoundedRectangle (x, p.round); g.setColour (p.alarm); g.drawLine (x.getX() + 7, x.getY() + 7, x.getRight() - 7, x.getBottom() - 7, 3); g.drawLine (x.getRight() - 7, x.getY() + 7, x.getX() + 7, x.getBottom() - 7, 3);
+        g.setColour (dropping ? p.handle : p.edge); g.drawRoundedRectangle (r, p.round > 0 ? 6.0f : 0.0f, 2);
     }
     const int n = t == nullptr ? 0 : t->list.size();
     for (int i = 0; i <= juce::jmin (n, octo::kMaxTakes - 1); ++i)
     {
         const auto c = chip (i).toFloat().reduced (1); const bool more = i == n;
-        g.setColour (more ? panelLight : i == shown ? mustard : cream); g.fillRoundedRectangle (c, 4); g.setColour (more ? cream : ink); g.drawRoundedRectangle (c, 4, 1.5f);
-        g.setFont (font (more ? 20.0f : 16.0f, true)); g.drawText (more ? String ("+") : String (i + 1), c, juce::Justification::centred);
+        g.setColour (more ? p.chipMore : i == shown ? p.chipOn : p.chip); g.fillRoundedRectangle (c, p.round); g.setColour (more ? p.chipMoreWords : p.words); g.drawRoundedRectangle (c, p.round, p.line);
+        g.setFont (wordsOf (*this, more ? 20.0f : 16.0f, true)); g.drawText (more ? String ("+") : String (i + 1), c, juce::Justification::centred);
     }
 }
 String Wave::getTooltip()
@@ -298,17 +289,19 @@ void Wave::filesDropped (const juce::StringArray& s, int, int)
 }
 
 // ---------- the whole thing ----------
-struct KnobSpec { const char *id, *label, *tip; };
-static const std::array<KnobSpec, 12> armSpecs { {
+const std::array<KnobSpec, 12>& armSpecs() { static const std::array<KnobSpec, 12> a { {
     { "level", "LEVEL", "How loud this arm is" }, { "pan", "PAN", "Left or right" }, { "pitch", "PITCH", "Tuning, by playing it faster or slower" },
     { "attack", "ATTACK", "Fades the start in. Takes the click off." }, { "decay", "DECAY", "How long before it has died away. All the way up plays the whole sample." }, { "tone", "TONE", "Left: darker. Right: thinner." },
     { "peak", "PEAK", "Makes TONE's filter whistle" }, { "drive", "DRIVE", "Saturation" }, { "crush", "CRUSH", "Fewer bits, lower sample rate" },
-    { "velocity", "VELOCITY", "How much harder hits are louder. At 0% they are all the same." }, { "wander", "RND PITCH", "Every hit is tuned slightly differently" }, { "stumble", "RND START", "Every hit starts from a slightly different place" } } };
-static const std::array<KnobSpec, octo::kMacros> macroSpecs { {
+    { "velocity", "VELOCITY", "How much harder hits are louder. At 0% they are all the same." }, { "wander", "RND PITCH", "Every hit is tuned slightly differently" }, { "stumble", "RND START", "Every hit starts from a slightly different place" } } }; return a; }
+const std::array<KnobSpec, 5>& armChoices() { static const std::array<KnobSpec, 5> a { {
+    { "play", "PLAY", "One shot: always to the end. Held: stops when the note does." }, { "overlap", "OVERLAP", "How many hits of this arm can ring at once" },
+    { "choke", "CHOKE", "Arms in the same group cut each other off, as open and closed hats do" }, { "pick", "VARIATIONS", "How it chooses between variations" }, { "out", "OUTPUT", "The main mix, or this arm's own output into your DAW" } } }; return a; }
+const std::array<KnobSpec, octo::kMacros>& macroSpecs() { static const std::array<KnobSpec, octo::kMacros> a { {
     { "punch", "PUNCH", "Sharper, harder attacks on everything (MIDI CC 20)" }, { "squeeze", "SQUEEZE", "Compression, up to flattening (CC 21)" }, { "ink", "INK", "Dirt over the whole kit (CC 22)" }, { "dive", "DIVE", "Takes the kit under water (CC 23)" },
-    { "pitch", "KIT PITCH", "Tunes everything at once (CC 24)" }, { "snip", "SNIP", "Shortens everything (CC 25)" }, { "slop", "SLOP", "The drummer's had a few: tuning, touch and where each sound starts all wander (CC 26)" }, { "level", "LEVEL", "Master volume (CC 27)" } } };
+    { "pitch", "KIT PITCH", "Tunes everything at once (CC 24)" }, { "snip", "SNIP", "Shortens everything (CC 25)" }, { "slop", "SLOP", "The drummer's had a few: tuning, touch and where each sound starts all wander (CC 26)" }, { "level", "LEVEL", "Master volume (CC 27)" } } }; return a; }
 
-Board::Board (OctoPunchProcessor& p) : stage (p), proc (p), wave (p), note (p, false), also (p, true),
+Board::Board (OctoPunchProcessor& p) : proc (p), stage (p), mixer (p), wave (p), note (p, false), also (p, true),
     through (p, "through", "PLAYED THROUGH", "What the kit is played back on"), channel (p, "channel", "MIDI CH", "Which MIDI channel to listen to")
 {
     setWantsKeyboardFocus (true); setTitle ("Octo Punch");
@@ -319,27 +312,63 @@ Board::Board (OctoPunchProcessor& p) : stage (p), proc (p), wave (p), note (p, f
         c->onMenu = [this] (int a) { show (armMenu (a), *cards[a]); };
     }
     const auto id = [&] (const char* s) { return OctoPunchProcessor::armId (p.chosen, s); };
-    for (const auto& s : armSpecs) addAndMakeVisible (armKnobs.add (new Knob (p, id (s.id), s.label, s.tip)));
-    for (const auto& s : { KnobSpec { "play", "PLAY", "One shot: always to the end. Held: stops when the note does." }, KnobSpec { "overlap", "OVERLAP", "How many hits of this arm can ring at once" },
-                           KnobSpec { "choke", "CHOKE", "Arms in the same group cut each other off, as open and closed hats do" }, KnobSpec { "pick", "VARIATIONS", "How it chooses between variations" }, KnobSpec { "out", "OUTPUT", "The main mix, or this arm's own output into your DAW" } })
+    for (const auto& s : armSpecs()) addAndMakeVisible (armKnobs.add (new Knob (p, id (s.id), s.label, s.tip)));
+    for (const auto& s : armChoices())
         addAndMakeVisible (armPickers.add (new Picker (p, id (s.id), s.label, s.tip)));
-    for (const auto& s : macroSpecs) { auto* k = macros.add (new Knob (p, s.id, s.label, s.tip)); addAndMakeVisible (k); k->tint (seaLight.brighter (0.8f)); }
+    for (const auto& s : macroSpecs()) { auto* k = macros.add (new Knob (p, s.id, s.label, s.tip)); addAndMakeVisible (k); k->tint (seaLight.brighter (0.8f)); }
     for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &reverse, &limit, &load, &roll, &through, &channel, &kit, &prev, &next, &save, &folder, &shuffle, &undo }) addAndMakeVisible (c);
     limit.attach (param (p, "limit")); limit.setTooltip ("Rounds off peaks so the kit can't clip"); reverse.setTooltip ("Play it backwards");
     wave.onBrowse = [this] (bool more) { browse (proc.chosen, more); };
     load.onClick = [this] { browse (proc.chosen, false); }; load.setTooltip ("Find a sample for this arm. Choose several to get variations.");
-    roll.onClick = [this] { if (proc.crateFolder().isDirectory()) proc.shuffle (proc.chosen); else browseFolder(); }; roll.setTooltip ("Something else for this arm, from your folder");
+    roll.onClick = [this] { reroll (proc.chosen); }; roll.setTooltip ("Something else for this arm, from your folder");
     kit.menu = [this] { return kitMenu(); }; kit.setTitle ("Kit");
     prev.onClick = [this] { turnKit (-1); }; next.onClick = [this] { turnKit (1); }; save.onClick = [this] { askToSave(); };
     prev.setTitle ("Previous kit"); next.setTitle ("Next kit");
     folder.onClick = [this] { browseFolder(); };
-    shuffle.onClick = [this] { if (proc.crateFolder().isDirectory()) proc.shuffle(); else browseFolder(); }; shuffle.setTooltip ("A whole new kit from your folder. Locked arms keep what they have.");
+    shuffle.onClick = [this] { reroll (-1); }; shuffle.setTooltip ("A whole new kit from your folder. Locked arms keep what they have.");
     undo.onClick = [this] { proc.goBack(); };
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &reverse, &limit, &load, &roll, &through, &channel }) soundParts.push_back (c);
+    for (auto* c : cards) soundParts.push_back (c); for (auto* c : armKnobs) soundParts.push_back (c); for (auto* c : armPickers) soundParts.push_back (c); for (auto* c : macros) soundParts.push_back (c);
+    addChildComponent (mixer);
+    for (auto* s : mixer.strips) { s->onChoose = [this] (int a) { choose (a); }; s->onMenu = [this] (int a) { show (armMenu (a), *mixer.strips[a]); }; }
+    for (auto* b : { &soundTab, &mixerTab }) addAndMakeVisible (b);
+    soundTab.onClick = [this] { showMixer (false); }; mixerTab.onClick = [this] { showMixer (true); };
+    soundTab.setTooltip ("One arm at a time: its sample and what is done to it"); mixerTab.setTooltip ("Everybody at once: levels, effects and what it's all played through");
+    addAndMakeVisible (skin); skin.onClick = [this] { show (skinMenu(), skin); }; skin.setTooltip ("Change how Octo Punch looks");
     addChildComponent (asker);
-    look_();
+    showMixer (p.mixing);
+}
+Board::~Board() = default;
+void Board::reroll (int arm) { if (proc.crateFolder().isDirectory()) proc.shuffle (arm); else browseFolder(); }
+void Board::wear (int which)
+{
+    if (which == wearing) return;
+    wearing = which; view.reset(); if (onLook) onLook (skins::look (which));        // the look first: what a skin is made of measures its words in it
+    for (auto* c : getChildren()) c->setVisible (false);
+    if (view = skins::make (which, *this); view != nullptr) { addAndMakeVisible (*view); view->setBounds (getLocalBounds()); view->turnTo (view->opening()); asker.toFront (false); chosenSeen = -1; }
+    else
+    {
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &stage, &kit, &prev, &next, &save, &folder, &shuffle, &undo, &soundTab, &mixerTab, &skin }) c->setVisible (true);
+        chosenSeen = -1; showMixer (proc.mixing);
+    }
+    repaint();
+}
+juce::PopupMenu Board::skinMenu()
+{
+    juce::PopupMenu m; for (int i = 0; i < skins::kSkins; ++i) m.addItem (skins::names()[i], true, i == wearing, [safe = SafePointer<Board> (this), i] { skins::save (i); juce::MessageManager::callAsync ([safe, i] { if (safe != nullptr) safe->wear (i); }); });     // not while its own button is still being clicked
+    return m;
+}
+Painted& Board::drummer() { return view != nullptr ? static_cast<Painted&> (view->scene()) : stage; }
+void Board::showMixer (bool on)
+{
+    proc.mixing = on; if (view != nullptr) { view->look_(); return; }
+    for (auto* c : soundParts) c->setVisible (! on);
+    mixer.setVisible (on); soundTab.setToggleState (! on, juce::dontSendNotification); mixerTab.setToggleState (on, juce::dontSendNotification);
+    look_(); repaint();
 }
 void Board::resized()
 {
+    mixer.setBounds (0, kCards, Mixer::W, Mixer::H); skin.setBounds (772, 90, 122, 32); soundTab.setBounds (898, 90, 104, 32); mixerTab.setBounds (1004, 90, 104, 32);
     stage.setBounds (0, 0, W, Stage::H); asker.setBounds (getLocalBounds());
     for (int i = 0; i < octo::kArms; ++i) cards[i]->setBounds (i * 140, kCards, 140, kPanel - kCards - 6);
     prev.setBounds (736, 14, 32, 32); kit.setBounds (772, 14, 224, 32); next.setBounds (1000, 14, 32, 32); save.setBounds (1036, 14, 72, 32);
@@ -355,6 +384,7 @@ void Board::resized()
 }
 void Board::paint (juce::Graphics& g)
 {
+    if (view != nullptr) return;
     g.fillAll (panel);
     g.setColour (ink); g.fillRect (0, kCards, W, kPanel - kCards);
     // the panel belongs to the card above it
@@ -371,12 +401,13 @@ void Board::choose (int arm)
 }
 void Board::look_()
 {
+    if (view != nullptr) { view->look_(); return; }
     const int arm = proc.chosen;
     if (arm != chosenSeen)
     {
         chosenSeen = arm;
         const auto id = [arm] (const char* s) { return OctoPunchProcessor::armId (arm, s); };
-        for (size_t i = 0; i < armSpecs.size(); ++i) { armKnobs[(int) i]->attach (id (armSpecs[i].id)); armKnobs[(int) i]->tint (octo::armColour (arm)); }
+        for (size_t i = 0; i < armSpecs().size(); ++i) { armKnobs[(int) i]->attach (id (armSpecs()[i].id)); armKnobs[(int) i]->tint (octo::armColour (arm)); }
         const char* ids[] { "play", "overlap", "choke", "pick", "out" }; for (int i = 0; i < 5; ++i) armPickers[i]->attach (id (ids[i]));
         reverse.attach (param (proc, id ("reverse"))); repaint(); wave.repaint();
     }
@@ -386,6 +417,8 @@ void Board::look_()
     const auto f = proc.crateFolder(); const String fs = f.isDirectory() ? f.getFileName() : String ("FOLDER");
     if (folder.getButtonText() != fs) folder.setButtonText (fs);
     folder.setTooltip (f.isDirectory() ? "Digging in " + f.getFullPathName() + ". Click for another folder." : String ("Choose a folder of samples for SHUFFLE to dig through"));
+    if (proc.mixing != mixer.isVisible()) showMixer (proc.mixing);        // a project has just been opened
+    if (mixer.isVisible()) { mixer.look_(); return; }
     for (auto* c : cards) c->look_();
     wave.look_(); note.show(); also.show();
     for (int k = 0; k < macros.size(); ++k)
@@ -399,7 +432,7 @@ void Board::frame()        // whenever the screen is about to be drawn; never wh
     const double t = juce::Time::getMillisecondCounterHiRes() * 0.001, dt = last > 0 ? juce::jmin (0.05, t - last) : 0.016;
     last = t; slow += dt; owed += dt;
     // Sixty a second at most, fewer when nobody is playing, and fewer still when he's asleep.
-    if (owed > (stage.anythingNew() ? 0.0145 : stage.asleep() ? 0.080 : stage.energy() < 0.05f ? 0.040 : 0.0145) && stage.advance (owed)) owed = 0;
+    auto& d = drummer(); if (owed > (d.anythingNew() ? 0.0145 : d.asleep() ? 0.125 : d.energy() < 0.05f ? 0.066 : 0.0145) && d.advance (owed)) owed = 0;
     if (slow > 0.033) { slow = 0; look_(); }
 }
 bool Board::keyPressed (const juce::KeyPress& k)
@@ -420,6 +453,7 @@ juce::PopupMenu Board::armMenu (int arm)
     m.addItem ("Add a variation...", any, false, [this, arm] { browse (arm, true); });
     m.addItem ("Something else from the folder", proc.crateFolder().isDirectory(), false, [this, arm] { proc.shuffle (arm); });
     m.addItem ("Show in Finder", any && juce::File::isAbsolutePath (proc.takes (arm)->list[0]->path), false, [this, arm] { if (const auto t = proc.takes (arm)) juce::File (t->list[0]->path).revealToUser(); });
+    m.addSeparator(); for (auto [id, name] : { std::pair { "mute", "Mute" }, { "solo", "Solo" }, { "lock", "Lock" } }) { const bool on = proc.value (arm, id) > 0.5f; m.addItem (name, true, on, [this, arm, i = String (id), on] { proc.set (OctoPunchProcessor::armId (arm, i), on ? 0.0f : 1.0f); }); }
     m.addSeparator(); m.addItem ("Take the sound away", any, false, [this, arm] { proc.removeTake (arm, -1); });
     return m;
 }
@@ -486,7 +520,8 @@ void Board::exportKit()
 
 OctoPunchEditor::OctoPunchEditor (OctoPunchProcessor& p) : AudioProcessorEditor (p), board (p)
 {
-    setLookAndFeel (&laf); addAndMakeVisible (board);
+    board.onLook = [this] (std::unique_ptr<look::Look> l) { setLookAndFeel (l.get()); laf = std::move (l); };
+    laf = skins::look (0); setLookAndFeel (laf.get()); addAndMakeVisible (board);
     setResizable (true, true); setResizeLimits (840, 600, 2240, 1600); getConstrainer()->setFixedAspectRatio ((double) Board::W / Board::H);
-    setSize (Board::W, Board::H);
+    setSize (Board::W, Board::H); board.wear (skins::load());
 }

@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 B="${1:-build}"; OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT; bad=0; pids=(); names=()
 start() { local name="$1"; shift; "$@" > "$OUT/$name" 2>&1 & pids+=($!); names+=("$name"); }
-for part in timing notes variations dynamics choking overlap shaping rates holding routing knobs punishment manners; do start "$part" "$B/EngineTests" "$part"; done
+for part in timing notes variations dynamics choking overlap shaping rates holding routing knobs mixing punishment manners; do start "$part" "$B/EngineTests" "$part"; done
 start processor "$B/ProcessorTests" "$OUT/kit"
 [ -x "$B/GridTheoryTests" ] && start gridtheory "$B/GridTheoryTests"
 HOST="$(ls -d "$B"/HostTests_artefacts/*/HostTests "$B"/HostTests_artefacts/HostTests 2>/dev/null | head -1)"

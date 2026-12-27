@@ -39,7 +39,8 @@ juce_add_plugin(OctoPunch
     COPY_PLUGIN_AFTER_BUILD     ${OP_COPY_PLUGIN_AFTER_BUILD})
 
 target_sources(OctoPunch PRIVATE
-    Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Stage.cpp Source/Engine.cpp
+    Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Mixer.cpp Source/Stage.cpp
+    Source/Skin.cpp Source/Sheet.cpp Source/Fight.cpp Source/Engine.cpp
     Source/Sample.cpp Source/KitFile.cpp Source/Crate.cpp Source/FactoryKits.cpp)
 target_include_directories(OctoPunch PRIVATE Source)
 juce_generate_juce_header(OctoPunch)

@@ -10,6 +10,7 @@ struct Places
 {
     static juce::File& kits();          // one .kit.zip per saved kit
     static juce::File& crate();         // remembers the last sample folder
+    static juce::File& skin();          // remembers which skin the window wears
     static juce::File& gridTheory();    // Grid Theory's Instruments folder
 };
 
@@ -31,7 +32,7 @@ public:
     const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.0; }
+    double getTailLengthSeconds() const override { return 10.0; }
 
     // Kits live in the plugin's own menu: hosts that restore a "program" on load would otherwise overwrite the saved settings.
     int getNumPrograms() override { return 1; }
@@ -46,6 +47,7 @@ public:
     // Parameters. "a1_level" is the first arm's level; the macros have no prefix.
     static juce::String armId (int arm, const juce::String& id) { return "a" + juce::String (arm + 1) + "_" + id; }
     static const std::array<const char*, octo::kMacros>& macroIds();
+    static const juce::StringArray& mixIds();       // the output stage and the shared effects: they belong to the kit too
     float value (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
     float value (int arm, const char* id) const { return value (armId (arm, id)); }
     void set (const juce::String& id, float plain);
@@ -86,7 +88,7 @@ public:
     std::atomic<int> newsCount { 0 }, soundsChanged { 0 };
 
     // What the window is showing, kept with the project.
-    std::atomic<int> chosen { 0 }; std::atomic<bool> shades { false };
+    std::atomic<int> chosen { 0 }; std::atomic<bool> shades { false }, mixing { false };
 
     juce::AudioProcessorValueTreeState apvts;
     octo::Engine engine;
@@ -105,12 +107,15 @@ private:
     struct Raw
     {
         std::atomic<float> *level, *pan, *pitch, *start, *end, *attack, *decay, *tone, *peak, *drive, *crush, *velocity, *wander, *stumble,
-                           *reverse, *play, *overlap, *choke, *pick, *mute, *solo, *out, *note, *also;
+                           *reverse, *play, *overlap, *choke, *pick, *mute, *solo, *out, *note, *also,
+                           *echo, *cave, *smash, *through;
     };
     std::array<Raw, octo::kArms> raw;
     std::array<juce::RangedAudioParameter*, octo::kMacros> macro {};
     std::array<float, octo::kMacros> macroWas {};
     std::atomic<float> *through_ = nullptr, *limit_ = nullptr, *channel_ = nullptr;
+    std::array<std::atomic<float>*, 11> mix_ {};      // in the order of mixIds()
+    double bpm = 120;
 
     struct Moment { std::map<juce::String, float> values; std::array<octo::Takes::Ptr, octo::kArms> takes; juce::String name; };
     std::vector<Moment> moments;

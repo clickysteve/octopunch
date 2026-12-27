@@ -1,6 +1,7 @@
 // The whole plugin, short of a DAW: loading, kits, projects, outputs, shuffling. Run with a folder to leave a kit in it for tools/check-kit.mjs.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Skin.h"
 #include "Check.h"
 #include <thread>
 #if JUCE_MAC
@@ -115,6 +116,24 @@ static void fromCore (const File& f)
     juce::MemoryBlock b; CHECK (f.loadFileAsData (b)); String why; const auto k = KitFile::read (b.getData(), b.getSize(), false, why); CHECK (k != nullptr); if (k == nullptr) { std::cout << why << "\n"; return; }
     CHECK (k->name == "Test Kit"); for (auto& s : k->slots) CHECK (s.takes != nullptr && ! s.takes->list[0]->missing()); CHECK (k->slots[0].takes->list.size() == 2); CHECK (k->ours); NEAR (k->slots[0].values["pitch"], -3, 0.01);
 }
+// The mixer: the echo keeps the DAW's time, and all of it is kept with kits, projects and undo.
+static void mixing()
+{
+    struct Clock : juce::AudioPlayHead { double bpm = 120; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); return i; } } clock;
+    Plug p; const auto a = wav ("blip.wav", 500, 0.02); on ([&] { p->emptyKit(); p->setPlayHead (&clock); p->load (0, { a }, false); }); CHECK (until ([&] { return p->takes (0) != nullptr; }));
+    on ([&] { p->set (0, "echo", 100); p->set (String ("echoRepeats"), 0); p->set (String ("echoTime"), 5); });
+    const auto comesBack = [&] { const auto b = p.play ({ 36 }, 60000); for (int i = 4000; i < 60000; ++i) if (std::abs (b.getSample (0, i)) > 0.05f) return i; return -1; };
+    NEAR (comesBack(), 24000, 80); clock.bpm = 60; NEAR (comesBack(), 48000, 80); clock.bpm = 90; on ([&] { p->set (String ("echoTime"), 3); }); NEAR (comesBack(), 16000, 80);
+    clock.bpm = 5; on ([&] { p->set (String ("echoTime"), 7); }); CHECK (std::isfinite (p.play ({ 36 }, 9600).getMagnitude (0, 9600)));       // 24 seconds would not fit
+
+    const std::vector<std::pair<String, float>> set { { "a1_echo", 100 }, { "a2_cave", 35 }, { "a3_smash", 65 }, { "a4_through", 4 }, { "amount", 33 }, { "echoTime", 7 }, { "caveSize", 91 }, { "caveLevel", -9 }, { "smashGrit", 77 } };
+    const auto same = [&] (OctoPunchProcessor& x) { on ([&] { for (auto& [id, v] : set) NEAR (x.value (id), v, 0.1); }); };
+    juce::MemoryBlock project; on ([&] { for (auto& [id, v] : set) p->set (id, v); p->mixing = true; p->getStateInformation (project); CHECK (p->saveKit (OctoPunchProcessor::kitFile ("Mixed"), "Mixed")); });
+    on ([&] { p->loadFactory (0); CHECK (p->value (String ("amount")) > 79); CHECK (p->value (0, "echo") < 1); p->goBack(); }); same (*p.p);
+    Plug q; on ([&] { q->loadKitFile (OctoPunchProcessor::kitFile ("Mixed")); }); CHECK (until ([&] { return q->kitName() == "Mixed"; })); same (*q.p); CHECK (! q->mixing);
+    Plug r; on ([&] { r->setStateInformation (project.getData(), (int) project.getSize()); }); same (*r.p); CHECK (r->mixing);
+    on ([&] { p->setPlayHead (nullptr); });
+}
 static void outputs()
 {
     Plug p; CHECK (p->getBusCount (false) == 9);
@@ -150,6 +169,10 @@ static void window()
     const auto shot = [&] (bool still = true) { on ([&] { auto* o = static_cast<OctoPunchEditor*> (e.get()); if (still) o->board.stage.tick (0.016); o->board.look_(); const auto i = o->createComponentSnapshot (o->getLocalBounds()); CHECK (i.isValid()); }); };
     shot(); for (int i = 0; i < kArms; ++i) { on ([&] { static_cast<OctoPunchEditor*> (e.get())->board.choose (i); p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
     on ([&] { p->emptyKit(); }); shot();
+    // the mixer: opened by the switch or by a project, and its controls are the same ones
+    on ([&] { auto& b = static_cast<OctoPunchEditor*> (e.get())->board; CHECK (! b.mixer.isVisible()); b.showMixer (true); CHECK (p->mixing && b.mixer.isVisible()); }); p->loadFactory (2); for (int i = 0; i < kArms; ++i) { on ([&] { p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
+    on ([&] { auto& b = static_cast<OctoPunchEditor*> (e.get())->board; p->set (3, "level", -20); for (auto* c : b.mixer.strips[3]->getChildren()) if (auto* f = dynamic_cast<Fader*> (c)) { NEAR (f->getValue(), -20, 0.11); f->setValue (-6, juce::sendNotificationSync); } NEAR (p->value (3, "level"), -6, 0.11);
+                p->mixing = false; b.look_(); CHECK (! b.mixer.isVisible()); });
     // choosing another arm must not move anything
     on ([&] { p->set (0, "pitch", 5); p->set (1, "pitch", -5); auto& b = static_cast<OctoPunchEditor*> (e.get())->board; b.choose (0); b.choose (1); b.choose (0); NEAR (p->value (0, "pitch"), 5, 0.01); NEAR (p->value (1, "pitch"), -5, 0.01); });
     // and the same with the painter on its own thread, while everything it might look at is changing
@@ -157,15 +180,60 @@ static void window()
     CHECK (drawn > 20); on ([&] { e.reset(); e.reset (p->createEditor()); static_cast<OctoPunchEditor*> (e.get())->board.stage.advance (0.016); });     // closed in the middle of a frame
     on ([&] { e.reset(); });
 }
+static void skinsToo()
+{
+    Plug p; std::unique_ptr<juce::AudioProcessorEditor> e; const auto board = [&]() -> Board& { return static_cast<OctoPunchEditor*> (e.get())->board; };
+    on ([&] { e.reset (p->createEditor()); CHECK (board().wearing == skins::underTheSea && board().view == nullptr); });        // nobody has chosen yet
+    const auto shot = [&] { on ([&] { board().drummer().tick (0.016); board().look_(); const auto i = e->createComponentSnapshot (e->getLocalBounds()); CHECK (i.isValid()); }); };
+    const auto state = [&] { String s; on ([&] { juce::MemoryBlock m; p->getStateInformation (m); s = m.toBase64Encoding(); }); return s; };
+    for (bool mixing : { false, true }) for (int skin = skins::kSkins; --skin >= 0;) { on ([&] { p->mixing = mixing; board().look_(); }); const auto sound = state(); on ([&] { board().wear (skin); board().look_(); CHECK (board().wearing == skin); }); CHECK (state() == sound); CHECK (p->mixing == mixing); }       // looks only
+    on ([&] { p->mixing = false; board().look_(); });
+    for (int skin = 0; skin < skins::kSkins; ++skin)
+    {
+        on ([&] { board().wear (skin); board().choose (0); board().choose (5); board().choose (0); }); shot();
+        for (int page = 0; page < (skin == skins::underTheSea ? 1 : skin == skins::fightNight ? 6 : 3); ++page)
+        {
+            on ([&] { if (board().view != nullptr) board().view->turnTo (page); }); shot();
+            on ([&] { for (int size : { 840, 1680 }) { e->setSize (size, size * 5 / 7); const auto i = e->createComponentSnapshot (e->getLocalBounds()); CHECK (i.isValid()); } e->setSize (1120, 800); });
+            for (int i = 0; i < kArms; ++i) { on ([&] { p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
+            on ([&] { p->emptyKit(); }); shot(); on ([&] { p->loadFactory (page % 5); }); shot();
+        }
+        // nods off when nobody plays, and wakes up
+        if (skin != skins::underTheSea) on ([&] { auto& d = board().drummer(); for (int i = 0; i < 900; ++i) d.tick (0.016); CHECK (d.asleep()); p->engine.seen[2].hits++; for (int i = 0; i < 60; ++i) d.tick (0.016); CHECK (! d.asleep()); });
+        // its controls are the same controls
+        if (skin != skins::underTheSea) on ([&]
+        {
+            board().view->turnTo (skin == skins::fightNight ? 0 : 1); board().choose (3); board().look_(); int found = 0;
+            for (auto* c : board().view->getChildren()) if (auto* k = dynamic_cast<Ctl*> (c); k != nullptr && k->isVisible() && k->name == "PITCH")
+            {
+                ++found; p->set (3, "pitch", 4); NEAR (k->slider.getValue(), 4, 0.01); k->slider.setValue (-3, juce::sendNotificationSync); NEAR (p->value (3, "pitch"), -3, 0.01);
+                p->set (4, "pitch", 7); board().choose (4); board().look_(); NEAR (k->slider.getValue(), 7, 0.01); NEAR (p->value (3, "pitch"), -3, 0.01); NEAR (p->value (4, "pitch"), 7, 0.01);
+            }
+            CHECK (found == 1);
+        });
+    }
+    // it's remembered, and a file with nonsense in it does no harm
+    for (int skin : { (int) skins::sheetRed, (int) skins::fightNight }) on ([&] { skins::save (skin); e.reset(); e.reset (p->createEditor()); CHECK (board().wearing == skin); });
+    on ([&] { Places::skin().replaceWithText ("Plaid"); CHECK (skins::load() == skins::underTheSea); });
+    // the painter on its own thread, with the kit, the page and the skin changing under it
+    int drawn = 0; for (int i = 0; i < 300; ++i)
+    {
+        on ([&] { p->engine.seen[(size_t) (i % 8)].hits++; drawn += board().drummer().advance (0.016); if (i % 9 == 0) p->loadFactory (i % 5); if (i % 13 == 0 && board().view != nullptr) board().view->turnTo (i / 13 % 3); if (i % 40 == 39) board().wear (i / 40 % skins::kSkins); board().look_(); });
+        juce::Thread::sleep (4);
+    }
+    CHECK (drawn > 20);
+    for (int skin = 0; skin < skins::kSkins; ++skin) on ([&] { board().wear (skin); board().drummer().advance (0.016); e.reset(); e.reset (p->createEditor()); });       // closed in the middle of a frame
+    on ([&] { e.reset(); });
+}
 static std::atomic<bool> finished { false };
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI init;
     room = File::getSpecialLocation (File::tempDirectory).getNonexistentChildFile ("octopunch-tests", ""); room.createDirectory();
-    Places::kits() = room.getChildFile ("kits"); Places::crate() = room.getChildFile ("crate.txt"); Places::gridTheory() = room.getChildFile ("Instruments");
+    Places::kits() = room.getChildFile ("kits"); Places::crate() = room.getChildFile ("crate.txt"); Places::skin() = room.getChildFile ("settings/skin.txt"); Places::gridTheory() = room.getChildFile ("Instruments");
     if (argc > 2) { fromCore (File::getCurrentWorkingDirectory().getChildFile (argv[2])); std::cout << (failures == 0 ? "ok      a kit from slopfactory-core\n" : "BROKEN  a kit from slopfactory-core\n"); room.deleteRecursively(); return failures != 0; }
     if (argc > 1) left = File::getCurrentWorkingDirectory().getChildFile (argv[1]);
-    std::thread t ([] { runAll ({ { "factory", factory }, { "loading", loading }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window } });
+    std::thread t ([] { runAll ({ { "factory", factory }, { "loading", loading }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo } });
         finished = true;
        #if ! JUCE_MAC
         juce::MessageManager::callAsync ([] { juce::MessageManager::getInstance()->stopDispatchLoop(); });

@@ -2,16 +2,15 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "Look.h"
+#include "Painted.h"
 
-class Stage : public juce::Component, public juce::FileDragAndDropTarget, public juce::SettableTooltipClient, private juce::Thread
+class Stage : public Painted, public juce::FileDragAndDropTarget, public juce::SettableTooltipClient
 {
 public:
     static constexpr int W = 1120, H = 452;
     explicit Stage (OctoPunchProcessor&);
     ~Stage() override;
-    bool advance (double seconds);      // tick, and have the next frame drawn in the background. False if the last one isn't finished: keep the time and come back
-    void tick (double seconds);         // moves everything along, and asks for a repaint if anything can be seen to have changed
-    void paint (juce::Graphics&) override;
+    void tick (double seconds) override;
 
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -27,18 +26,13 @@ public:
     std::function<void (int)> onChoose;
     void soundsChanged();               // which drums have anything on them
     double time() const { return now; }
-    float energy() const { return heat; }
-    bool anythingNew() const;           // hit since the last tick
-    bool asleep() const { return drowsy > 0.95f; }
+    float energy() const override { return heat; }
+    bool anythingNew() const override;
+    bool asleep() const override { return drowsy > 0.95f; }
     static constexpr int kHead = 100;
     int drumAt (juce::Point<float>) const;      // -1 for nobody's, kHead for the drummer's own
 
 private:
-    struct Spring
-    {
-        float x = 0, v = 0;
-        void step (float to, float stiff, float damp, float dt) { v += (stiff * stiff * (to - x) - 2 * damp * stiff * v) * dt; x += v * dt; }
-    };
     struct Limb
     {
         juce::uint32 seen = 0;
@@ -53,7 +47,7 @@ private:
 
     void strike (int arm, float velocity);
     void bubbles (juce::Point<float>, juce::Colour, int count, float power);
-    void run() override; void draw (juce::Graphics&); void drawWords (juce::Graphics&);
+    void draw (juce::Graphics&) override; void drawWords (juce::Graphics&) override;
     void place (int arm, float dt);      // works out where the hand and what it is holding are
     void paintSet (juce::Graphics&);                              // whatever never moves
     void paintLights (juce::Graphics&); void paintCrab (juce::Graphics&); void paintBody (juce::Graphics&); void paintFace (juce::Graphics&);
@@ -70,7 +64,6 @@ private:
     float heat = 0, frenzy = 0, drowsy = 0, rays = 0, thump = 0, lids = 0, shadesDown = 0, pant = 0;
     Spring bob, tilt, gazeX, gazeY, crab;
     juce::Point<float> gaze; std::atomic<int> over { -1 }, dropOn { -1 }; std::atomic<bool> dragging { false };
-    juce::Image front, back; std::atomic<bool> drawing { false }; std::atomic<float> wanted { 2 }; juce::WaitableEvent go;
     juce::Image set; float setScale = 0;
     int newsSeen = 0; double newsAt = -100; juce::String news; int strayShown = octo::kNoNote;
     juce::Image kit; juce::SpinLock wordsLock;

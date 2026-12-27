@@ -30,9 +30,9 @@ void inked (juce::Graphics& g, const Path& p, juce::Colour c, float w = 3) { g.s
 Path oval (P c, float rx, float ry) { Path p; p.addEllipse (c.x - rx, c.y - ry, 2 * rx, 2 * ry); return p; }
 }
 
-Stage::Stage (OctoPunchProcessor& p) : juce::Thread ("Octo Punch painter"), proc (p)
+Stage::Stage (OctoPunchProcessor& p) : Painted (W, H), proc (p)
 {
-    setOpaque (true); setTitle ("The drummer");
+    blank = sea; setTitle ("The drummer");
     for (size_t i = 0; i < octo::kArms; ++i) { limbs[i].seen = p.engine.seen[i].hits.load(); limbs[i].lift.x = 0.7f; }
     newsSeen = p.newsCount.load(); p.engine.strayNote = octo::kNoNote;
     shadesDown = p.shades ? 1.0f : 0.0f;
@@ -49,41 +49,8 @@ void Stage::soundsChanged()
     const juce::SpinLock::ScopedLockType sl (wordsLock); kit = im;
 }
 
-// ---------- the painter ----------
-// Drawing eight arms takes longer than a host should have to wait, so it happens on a thread of its own, one frame ahead.
-// While it is at it nothing else touches what it reads: things only move when it has finished.
-Stage::~Stage() { signalThreadShouldExit(); go.signal(); stopThread (4000); }
+Stage::~Stage() { stopPainting(); }
 bool Stage::anythingNew() const { for (size_t i = 0; i < octo::kArms; ++i) if (proc.engine.seen[i].hits.load() != limbs[i].seen) return true; return false; }
-bool Stage::advance (double seconds)
-{
-    if (drawing.load()) return false;
-    std::swap (front, back);
-    tick (seconds);
-    if (! isThreadRunning()) startThread (juce::Thread::Priority::normal);
-    drawing = true; go.signal();
-    return true;
-}
-void Stage::run()
-{
-    while (! threadShouldExit())
-    {
-        go.wait (-1);
-        if (threadShouldExit() || ! drawing.load()) continue;
-        const float scale = wanted.load(); const int w = juce::roundToInt ((float) W * scale), h = juce::roundToInt ((float) H * scale);
-        if (back.getWidth() != w || back.getHeight() != h) back = juce::Image (juce::Image::ARGB, w, h, false);
-        { juce::Graphics g (back); g.addTransform (AffineTransform::scale (scale)); draw (g); }
-        drawing = false;
-    }
-}
-void Stage::paint (juce::Graphics& g)
-{
-    wanted = juce::jlimit (0.5f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    g.setOpacity (1);
-    if (front.isValid()) g.drawImageTransformed (front, AffineTransform::scale ((float) W / (float) front.getWidth(), (float) H / (float) front.getHeight()));
-    else if (! drawing.load()) draw (g);
-    else g.fillAll (sea);
-    drawWords (g);
-}
 
 // ---------- movement ----------
 AffineTransform Stage::bodyMove() const

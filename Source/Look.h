@@ -78,18 +78,26 @@ inline void drawLogo (juce::Graphics& g, juce::Rectangle<float> area, const std:
     g.setColour (sucker); g.fillPath (cups); g.setColour (coralDark); g.fillPath (dents);
 }
 
+// What a skin may change about the controls that every skin shares. As they stand, these are Under the Sea's.
+struct Paint
+{
+    C label = mustard, value = cream, face = cream, faceOver = juce::Colours::white, faceOn = mustard, words = ink, edge = ink, alarm = red,
+      well = ink, wellLit = panelLight, wellWords = cream, handle = mustard, chip = cream, chipOn = mustard, chipMore = panelLight, chipMoreWords = cream;
+    float round = 4, line = 1.5f;
+};
+
 class Look : public juce::LookAndFeel_V4
 {
 public:
-    Look()
+    explicit Look (Paint p = {}) : paint (p)
     {
-        setColour (juce::ComboBox::backgroundColourId, cream);
-        setColour (juce::ComboBox::textColourId, ink);
-        setColour (juce::PopupMenu::backgroundColourId, cream);
-        setColour (juce::PopupMenu::textColourId, ink);
-        setColour (juce::PopupMenu::headerTextColourId, red);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, red);
-        setColour (juce::PopupMenu::highlightedTextColourId, cream);
+        setColour (juce::ComboBox::backgroundColourId, p.face);
+        setColour (juce::ComboBox::textColourId, p.words);
+        setColour (juce::PopupMenu::backgroundColourId, p.face);
+        setColour (juce::PopupMenu::textColourId, p.words);
+        setColour (juce::PopupMenu::headerTextColourId, p.alarm);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, p.alarm);
+        setColour (juce::PopupMenu::highlightedTextColourId, p.alarm.getPerceivedBrightness() > 0.62f ? p.words : juce::Colours::white);
         setColour (juce::Slider::textBoxTextColourId, cream);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         setColour (juce::Slider::textBoxHighlightColourId, red);
@@ -98,9 +106,31 @@ public:
         setColour (juce::TextEditor::focusedOutlineColourId, mustard);
         setColour (juce::CaretComponent::caretColourId, mustard);
     }
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return font (15); }
-    juce::Font getPopupMenuFont() override { return font (16); }
-    juce::Font getLabelFont (juce::Label&) override { return font (14); }
+    const Paint paint;
+    virtual juce::Font words (float size, bool bold) const { return font (size, bold); }
+    virtual float menuSize() const { return 15; }
+    virtual float small() const { return 13; }                 // the size of the words above a control
+    virtual float toggleSize() const { return 14; }
+    virtual C toggleColour (C usual) const { return usual; }
+    virtual C arm (int i) const { return octo::armColour (i); }
+    virtual void drawToggle (juce::Graphics& g, juce::Button& b, const juce::String& face, C lit, bool over)      // mute, solo, lock and reverse
+    {
+        const auto r = b.getLocalBounds().toFloat().reduced (1); const bool on = b.getToggleState();
+        g.setColour (on ? lit : over ? paint.faceOver : paint.face); g.fillRoundedRectangle (r, paint.round);
+        g.setColour (paint.edge); g.drawRoundedRectangle (r, paint.round, b.hasKeyboardFocus (true) ? paint.line + 1 : paint.line);
+        const auto inkOn = on && lit.getPerceivedBrightness() < 0.55f ? juce::Colours::white : paint.words;
+        if (face == "lock")
+        {
+            const auto c = r.getCentre(); juce::Path hoop; const float lift = on ? 0 : -2.5f; g.setColour (inkOn);
+            hoop.startNewSubPath (c.x - 3.6f, c.y + 1); hoop.lineTo (c.x - 3.6f, c.y - 3 + lift); hoop.addCentredArc (c.x, c.y - 3 + lift, 3.6f, 4, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi); if (on) hoop.lineTo (c.x + 3.6f, c.y + 1);
+            g.strokePath (hoop, pen (2)); g.fillRoundedRectangle (c.x - 6, c.y - 0.5f, 12, 8.5f, 2);
+            return;
+        }
+        g.setColour (inkOn); g.setFont (words (b.getHeight() > 24 ? toggleSize() : 15.0f, true)); g.drawFittedText (face, b.getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.8f);
+    }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return words (menuSize(), false); }
+    juce::Font getPopupMenuFont() override { return words (menuSize() + 1, false); }
+    juce::Font getLabelFont (juce::Label& l) override { return l.getProperties().contains ("own") ? l.getFont() : words (14, false); }      // a skin's own numbers choose their own size
 
     // A sucker. It squashes when you get hold of it.
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float from, float to, juce::Slider& s) override
@@ -131,25 +161,41 @@ public:
         g.drawLine ({ c.getPointOnCircumference (body * 0.54f, angle), c.getPointOnCircumference (body * 0.97f, angle) }, 3.0f);
     }
 
+    // Faders: a slot with a mark at 0 dB, and a sucker to hold on to.
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float lo, float hi, juce::Slider::SliderStyle style, juce::Slider& s) override
+    {
+        if (style != juce::Slider::LinearVertical) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, lo, hi, style, s); return; }
+        const float cx = (float) x + (float) w * 0.5f, top = (float) y, bottom = (float) (y + h), zero = bottom - (float) s.valueToProportionOfLength (0) * (float) h;
+        g.setColour (ink); g.drawLine (cx, top, cx, bottom, 9);
+        g.setColour (cream); g.fillRect (cx - 14, zero - 1, 6.0f, 2.0f); g.fillRect (cx + 8, zero - 1, 6.0f, 2.0f);
+        g.setColour (s.findColour (juce::Slider::trackColourId)); g.drawLine (cx, pos, cx, bottom, 5);
+        if (const float ghost = s.getProperties().getWithDefault ("ghost", -1.0f); ghost >= 0) { g.setColour (cream); g.fillEllipse (disc ({ cx, bottom - ghost * (float) h }, 4)); }
+        const bool on = s.isMouseOverOrDragging() || s.hasKeyboardFocus (true);
+        const juce::Rectangle<float> cap (cx - 13, pos - 8, 26, 16);
+        g.setColour (ink); g.fillRoundedRectangle (cap.expanded (1.5f), 7); g.setColour (on ? coralLight : coral); g.fillRoundedRectangle (cap, 6);
+        g.setColour (sucker); g.fillEllipse (cap.reduced (6, 3)); g.setColour (ink); g.fillRect (cap.getX() + 2, pos - 1, cap.getWidth() - 4, 2.0f);
+    }
+    int getSliderThumbRadius (juce::Slider& s) override { return s.getSliderStyle() == juce::Slider::LinearVertical ? 9 : LookAndFeel_V4::getSliderThumbRadius (s); }
+
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& b) override
     {
         const auto r = juce::Rectangle<int> (w, h).toFloat().reduced (1);
-        g.setColour (b.isMouseOver (true) || b.hasKeyboardFocus (true) ? juce::Colours::white : cream); g.fillRoundedRectangle (r, 4);
-        g.setColour (ink); g.drawRoundedRectangle (r, 4, 1.5f);
+        g.setColour (b.isMouseOver (true) || b.hasKeyboardFocus (true) ? paint.faceOver : paint.face); g.fillRoundedRectangle (r, paint.round);
+        g.setColour (paint.edge); g.drawRoundedRectangle (r, paint.round, paint.line);
         juce::Path t; const float cx = (float) w - 11, cy = (float) h * 0.5f;
         t.addTriangle (cx - 4.5f, cy - 2.5f, cx + 4.5f, cy - 2.5f, cx, cy + 4);
-        g.setColour (red); g.fillPath (t);
+        g.setColour (paint.alarm); g.fillPath (t);
     }
     void positionComboBoxText (juce::ComboBox& b, juce::Label& l) override { l.setBounds (3, 1, b.getWidth() - 20, b.getHeight() - 2); l.setFont (getComboBoxFont (b)); l.setMinimumHorizontalScale (0.8f); }
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
         const auto r = b.getLocalBounds().toFloat().reduced (1);
-        g.setColour (! b.isEnabled() ? cream.withAlpha (0.35f) : down || b.getToggleState() ? mustard : over ? juce::Colours::white : cream); g.fillRoundedRectangle (r, 4);
-        g.setColour (ink); g.drawRoundedRectangle (r, 4, b.hasKeyboardFocus (true) ? 2.5f : 1.5f);
+        g.setColour (! b.isEnabled() ? paint.face.withAlpha (0.35f) : down || b.getToggleState() ? paint.faceOn : over ? paint.faceOver : paint.face); g.fillRoundedRectangle (r, paint.round);
+        g.setColour (paint.edge); g.drawRoundedRectangle (r, paint.round, b.hasKeyboardFocus (true) ? paint.line + 1 : paint.line);
     }
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
     {
-        g.setColour (ink.withAlpha (b.isEnabled() ? 1.0f : 0.5f)); g.setFont (font (15, true));
+        g.setColour (paint.words.withAlpha (b.isEnabled() ? 1.0f : 0.5f)); g.setFont (words (15, true));
         g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (4, 2), juce::Justification::centred, 2, 0.85f);
     }
     juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> at, juce::Rectangle<int> parent) override
@@ -160,14 +206,20 @@ public:
     }
     void drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h) override
     {
-        g.fillAll (cream); g.setColour (ink); g.drawRect (0, 0, w, h, 2);
+        g.fillAll (paint.face); g.setColour (paint.edge); g.drawRect (0, 0, w, h, 2);
         tip (text).draw (g, juce::Rectangle<int> (w, h).toFloat().reduced (9, 7));
     }
 private:
-    static juce::TextLayout tip (const juce::String& text)
+    juce::TextLayout tip (const juce::String& text) const
     {
-        juce::AttributedString s; s.setWordWrap (juce::AttributedString::byWord); s.append (text, font (15), ink);
+        juce::AttributedString s; s.setWordWrap (juce::AttributedString::byWord); s.append (text, words (15, false), paint.words);
         juce::TextLayout l; l.createLayout (s, 290); return l;
     }
 };
+
+// What a component is wearing, wherever it is.
+inline const Look* wornBy (const juce::Component& c) { return dynamic_cast<const Look*> (&c.getLookAndFeel()); }
+inline const Paint& paintOf (const juce::Component& c) { static const Paint sea; const auto* l = wornBy (c); return l != nullptr ? l->paint : sea; }
+inline juce::Font wordsOf (const juce::Component& c, float size, bool bold = false) { const auto* l = wornBy (c); return l != nullptr ? l->words (size, bold) : font (size, bold); }
+inline C armOf (const juce::Component& c, int arm) { const auto* l = wornBy (c); return l != nullptr ? l->arm (arm) : octo::armColour (arm); }
 } // namespace look

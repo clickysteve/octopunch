@@ -42,6 +42,53 @@ plays, the line under the logo says so.
 
 On the cards, **M** mutes, **S** solos, and the padlock keeps an arm as it is when you shuffle or change kit.
 
+## Skins
+
+**SKIN** changes how the whole window looks. The sound, your kits and your DAW projects stay exactly as they are, and every
+skin has every control. Octo Punch remembers your choice on this computer, for the next window you open.
+
+| Skin | |
+|---|---|
+| **Under the sea** | The drummer behind its kit. The rest of this manual shows this one. |
+| **Fight night** | A boxing ring. Every hit is a punch. |
+| **Print sheet, tangerine**, **red** or **all colours** | All eight arms at once, in a table. |
+
+![Fight night](images/fight-night.png)
+
+In **Fight night**, FIGHT has the chosen drum's knobs, SOUND its waveform and menus, MIXER the faders, EFFECTS the three
+shared effects and KIT the whole-kit knobs. Click the kit's name to pick another from the card. The bars at the top are the left and
+right output levels. If a drum keeps regular time the arm winds up before the hit; otherwise it just lands. Play a lot and the crowd
+goes off.
+
+![Print sheet](images/print-sheet.png)
+
+In **Print sheet**, TABLE has a row for every arm, SOUND everything about the chosen one, and EFFECTS the shared effects.
+
+Double-click a bar for its usual setting, or double-click the number to type one.
+
+## The mixer
+
+**SOUND** and **MIXER**, top right, swap the bottom half of the window. The mixer shows everybody at once.
+
+![The mixer](images/mixer.png)
+
+Each arm has a fader, a meter, pan, mute and solo. Click a name to hear it, and double-click a fader for 0 dB. The line on a
+meter is the loudest it has been lately; red means it went over 0 dB.
+
+**ECHO, CAVE** and **SMASH** are three effects that all the arms share. The knobs on an arm say how much of it goes to each one, after its fader.
+Set the effects themselves on the right:
+
+| Effect | |
+|---|---|
+| **ECHO** | **TIME** is in time with your DAW. **REPEATS** is how many times it comes back, a little darker each time. |
+| **CAVE** | Reverb. **SIZE** goes from cupboard to cathedral, **TONE** from muffled to splashy. |
+| **SMASH** | Puts a flattened copy underneath the real thing, for weight. **PUMP** is how quickly it swells back up, **GRIT** distorts it. |
+
+The menu at the bottom of each arm plays that arm alone through one of Loop Saboteur's output stages: a snare down the phone, hats off a worn record.
+**PLAYED THROUGH** on the right does the same to the whole kit, and **AMOUNT** says how much.
+
+An arm with its own output takes its output stage with it, but its echo, cave and smash stay in the main mix. All of these settings are saved with the kit.
+
 ## The whole kit
 
 | Knob | CC | |
@@ -56,7 +103,7 @@ On the cards, **M** mutes, **S** solos, and the padlock keeps an arm as it is wh
 | **LEVEL** | 27 | Master volume. |
 
 A white dot on a knob shows where a MIDI controller has taken it. Move the knob to take it back.
-**PLAYED THROUGH** runs the kit through one of Loop Saboteur's output stages. **SOFT LIMIT** rounds off peaks.
+**PLAYED THROUGH** runs the kit through one of Loop Saboteur's output stages; its **AMOUNT** is in the mixer. **SOFT LIMIT** rounds off peaks.
 
 ## Shuffling
 

@@ -165,6 +165,45 @@ static void knobs()
     juce::MidiBuffer m; for (int k = 0; k < kMacros; ++k) m.addEvent (juce::MidiMessage::controllerEvent (1, kFirstCc + k, 127), 0);
     float l[64] {}, q[64] {}; r.e.process (m, l, q, {}, 64, r.s); for (auto& c : r.e.cc) NEAR (c.load(), 1, 0.001);
 }
+// The mixer: sends, the shared effects, and an output stage for each arm.
+static void mixing()
+{
+    const auto click = [] { return takes ({ sound ([] (int i) { return i < 48 ? 0.5f : 0.0f; }, 96) }); };
+    const auto differ = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int ch = 0) { float w = 0; for (int i = 0; i < a.getNumSamples(); ++i) w = juce::jmax (w, std::abs (a.getSample (ch, i) - b.getSample (ch, i))); return w; };
+    std::array<bool, kArms> own; own.fill (true);
+    {   // nobody sending: the effects might as well not be there
+        Rig a, b; for (auto* r : { &a, &b }) r->e.shelf.put (0, click()); b.s.master.echoRepeats = 1; b.s.master.caveSize = 1; b.s.master.smashGrit = 1; b.s.master.echoLevel = 4;
+        NEAR (differ (a.play (24000, { { 0, 36, 1 } }), b.play (24000, { { 0, 36, 1 } })), 0, 0);
+    }
+    {   // the echo comes back on time, and quieter every time
+        Rig r; r.e.shelf.put (0, click()); r.s.arm[0].echo = 1; r.s.master.echoSecs = 0.25f; r.s.master.echoRepeats = 0.5f;
+        const auto b = r.play (48000, { { 0, 36, 1 } }); const float one = peak (b, 11990, 12200), two = peak (b, 23990, 24300), three = peak (b, 35990, 36400);
+        CHECK (peak (b, 200, 11990) < 1.0e-4f); NEAR (one, 0.5, 0.02); CHECK (two < one * 0.6f && two > 0.05f); CHECK (three < two * 0.7f && three > 0.01f);
+    }
+    {   // sends come after the fader and the mute, and go to the main mix even from an arm with its own output
+        const auto wet = [&] (std::function<void (ArmSettings&)> f) { Rig r; r.e.shelf.put (0, click()); r.s.master.echoSecs = 0.25f; r.s.arm[0].echo = 1; f (r.s.arm[0]); return peak (r.play (14000, { { 0, 36, 1 } }, 256, own), 11000, 14000); };
+        const float full = wet ([] (auto&) {}); NEAR (wet ([] (auto& a) { a.level = 0.5f; }), full * 0.5f, 0.01); NEAR (wet ([] (auto& a) { a.silent = true; }), 0, 1.0e-6); NEAR (wet ([] (auto& a) { a.ownOut = true; }), full, 1.0e-4); NEAR (wet ([] (auto& a) { a.echo = 0.25f; }), full * 0.25f, 0.01);
+    }
+    {   // the cave rings on after the sound, bigger for longer, and does stop
+        const auto tail = [&] (float size, int from) { Rig r; r.e.shelf.put (0, click()); r.s.arm[0].cave = 1; r.s.master.caveSize = size; return peak (r.play (48000 * 12, { { 0, 36, 1 } }), from, 48000 * 12); };
+        CHECK (tail (0.6f, 12000) > 1.0e-4f); CHECK (tail (1, 72000) > 2 * tail (0, 72000)); CHECK (tail (0.3f, 48000 * 11) < 1.0e-4f);
+    }
+    {   // smash brings soft hits up towards loud ones
+        const auto ratio = [&] (float send) { Rig r; r.e.shelf.put (0, takes ({ sound ([] (int i) { return 0.5f * std::sin ((float) i * 0.05f); }, 9600) })); r.s.arm[0].velocity = 1; r.s.arm[0].smash = send; const auto b = r.play (48000, { { 0, 36, 1 }, { 24000, 36, 0.3f } }); return peak (b, 24000, 48000) / peak (b, 0, 24000); };
+        CHECK (ratio (1) > 1.5f * ratio (0));
+    }
+    // an arm's own output stage changes that arm and nobody else, and doesn't go on hissing
+    for (int mode = 1; mode < loopsab::kNumOutputStages; ++mode)
+    {
+        Rig a, b; for (auto* r : { &a, &b }) for (int i : { 0, 1 }) { r->e.shelf.put (i, takes ({ sound ([] (int k) { return 0.5f * std::sin ((float) k * 0.09f); }, 24000) })); r->s.arm[(size_t) i].ownOut = true; }
+        b.s.arm[0].through = mode; const auto x = a.play (96000, { { 0, 36, 1 }, { 0, 38, 1 } }, 256, own), y = b.play (96000, { { 0, 36, 1 }, { 0, 38, 1 } }, 256, own);
+        CHECK (differ (x, y, 2) > 0.01f); NEAR (differ (x, y, 4), 0, 0); CHECK (peak (y, 60000, 96000, 2) < 1.0e-6f);
+    }
+    {   // the master's, by amount
+        const auto with = [&] (int mode, float amount) { Rig r; r.e.shelf.put (0, takes ({ sound ([] (int k) { return 0.5f * std::sin ((float) k * 0.09f); }, 24000) })); r.s.master.through = mode; r.s.master.amount = amount; return r.play (24000, { { 0, 36, 1 } }); };
+        const auto dry = with (0, 1); NEAR (differ (dry, with (loopsab::kOutPhone, 0)), 0, 1.0e-6); CHECK (differ (dry, with (loopsab::kOutPhone, 1)) > 1.5f * differ (dry, with (loopsab::kOutPhone, 0.4f)));
+    }
+}
 static void punishment()
 {
     // Everything turned to anything, by somebody who doesn't care.
@@ -177,7 +216,9 @@ static void punishment()
         {
             a.pitch = d.nextFloat() * 48 - 24; a.start = d.nextFloat(); a.end = d.nextFloat(); a.attack = d.nextBool() ? 0 : d.nextFloat() * 0.5f; a.decay = 0.008f + d.nextFloat() * 10; a.tone = d.nextFloat() * 2 - 1; a.peak = d.nextFloat(); a.drive = d.nextFloat(); a.crush = d.nextFloat();
             a.wander = d.nextFloat() * 12; a.stumble = d.nextFloat(); a.choke = d.nextInt (5); a.overlap = 1 << d.nextInt (4); a.play = (Play) d.nextInt (3); a.pick = (Pick) d.nextInt (3); a.reverse = d.nextBool(); a.pan = d.nextFloat() * 2 - 1;
+            a.echo = d.nextFloat(); a.cave = d.nextFloat(); a.smash = d.nextFloat(); a.through = d.nextInt (loopsab::kNumOutputStages); a.level = d.nextFloat() * 4;
         }
+        { auto& m = r.s.master; m.amount = d.nextFloat(); m.echoSecs = d.nextFloat() * 4; m.echoRepeats = d.nextFloat(); m.echoLevel = d.nextFloat() * 4; m.caveSize = d.nextFloat(); m.caveTone = d.nextFloat(); m.caveLevel = d.nextFloat() * 4; m.smashPump = d.nextFloat(); m.smashGrit = d.nextFloat(); m.smashLevel = d.nextFloat() * 4; }
         auto& m = r.s.master; m.punch = d.nextFloat(); m.squeeze = d.nextFloat(); m.ink = d.nextFloat(); m.dive = d.nextFloat(); m.pitch = d.nextFloat() * 48 - 24; m.snip = d.nextFloat(); m.slop = d.nextFloat(); m.limit = true; m.through = d.nextInt (loopsab::kNumOutputStages);
         if (go % 3 == 0) { const int n = d.nextInt (4) == 0 ? d.nextInt (20) : 1 + d.nextInt (20000); r.e.shelf.put (d.nextInt (kArms), d.nextInt (6) == 0 ? Takes::Ptr() : takes ({ sound ([&] (int) { return d.nextFloat() * 2 - 1; }, n, 8000 + d.nextInt (90000), 1 + d.nextInt (2)), sound ([] (int) { return 1.0f; }, 300) })); }
         std::vector<Rig::Note> n; for (int i = 0; i < 12; ++i) n.push_back ({ d.nextInt (3000), 34 + d.nextInt (20), d.nextInt (3) == 0 ? 0 : d.nextFloat() });
@@ -193,7 +234,7 @@ static void manners()
     watching = true; { std::vector<int>* volatile v = new std::vector<int> (100); delete v; } watching = false; CHECK (allocations.load() > 0); allocations = 0;      // it does notice
    #endif
     // Sounds changing hands while it plays: nothing allocated or freed here, and nothing kept for ever either.
-    Rig r; r.s.master.dive = 0.4f; r.s.master.squeeze = 0.5f; r.s.master.ink = 0.3f; r.s.master.through = 1; std::atomic<bool> stop { false };
+    Rig r; r.s.master.dive = 0.4f; r.s.master.squeeze = 0.5f; r.s.master.ink = 0.3f; r.s.master.through = 1; for (auto& a : r.s.arm) { a.echo = a.cave = a.smash = 0.4f; a.through = 1 + (int) (&a - r.s.arm.data()); } std::atomic<bool> stop { false };
     std::thread window ([&] { juce::Random d (4); while (! stop) { r.e.shelf.put (d.nextInt (kArms), takes ({ flat (0.2f, 2000 + d.nextInt (9000)) })); r.e.shelf.tidy(); r.e.tap (d.nextInt (kArms), 0.7f); std::this_thread::sleep_for (std::chrono::microseconds (300)); } });
     int bad = 0;
     juce::MidiBuffer m; m.ensureSize (4096); std::vector<float> l (256), q (256);
@@ -207,7 +248,7 @@ static void manners()
 }
 static void speed()
 {
-    Rig r; for (int i = 0; i < kArms; ++i) { r.e.shelf.put (i, takes ({ sound ([] (int k) { return std::sin ((float) k * 0.1f); }, 48000, 44100, 2) })); auto& a = r.s.arm[(size_t) i]; a.overlap = 8; a.drive = a.crush = 0.5f; a.tone = -0.5f; }
+    Rig r; for (int i = 0; i < kArms; ++i) { r.e.shelf.put (i, takes ({ sound ([] (int k) { return std::sin ((float) k * 0.1f); }, 48000, 44100, 2) })); auto& a = r.s.arm[(size_t) i]; a.overlap = 8; a.drive = a.crush = 0.5f; a.tone = -0.5f; a.echo = a.cave = a.smash = 0.3f; a.through = 1 + i; }
     r.s.master = { 0.5f, 0.5f, 0.5f, 0.5f, 0, 0, 0.3f, 1, 1, 0, true };
     std::vector<Rig::Note> n; for (int i = 0; i < 160; ++i) for (int k = 0; k < 2; ++k) n.push_back ({ i * 3000, arms()[(size_t) ((i + k * 3) % 8)].note, 0.9f });
     const auto t = std::chrono::steady_clock::now(); r.play (480000, n, 128); const double s = std::chrono::duration<double> (std::chrono::steady_clock::now() - t).count();
@@ -216,6 +257,6 @@ static void speed()
 int main (int argc, char** argv)
 {
     runAll ({ { "timing", timing }, { "notes", notes }, { "variations", variations }, { "dynamics", dynamics }, { "choking", choking }, { "overlap", overlap }, { "shaping", shaping }, { "rates", rates }, { "holding", holding }, { "routing", routing },
-              { "knobs", knobs }, { "punishment", punishment }, { "manners", manners }, { "speed", speed } }, argc > 1 ? argv[1] : "");
+              { "knobs", knobs }, { "mixing", mixing }, { "punishment", punishment }, { "manners", manners }, { "speed", speed } }, argc > 1 ? argv[1] : "");
     return failures != 0;
 }

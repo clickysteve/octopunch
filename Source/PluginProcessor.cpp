@@ -14,6 +14,7 @@ static juce::File library()
 }
 juce::File& Places::kits()  { static juce::File f = library().getChildFile ("Audio/Presets/AMFAS/Octo Punch"); return f; }
 juce::File& Places::crate() { static juce::File f = library().getChildFile ("Application Support/AMFAS/Octo Punch/crate.txt"); return f; }
+juce::File& Places::skin()  { static juce::File f = library().getChildFile ("Application Support/AMFAS/Octo Punch/skin.txt"); return f; }
 juce::File& Places::gridTheory()    // the same words as userProfileFolder() in Grid Theory
 {
     static juce::File f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("AMFAS/Grid Theory/Instruments");
@@ -27,9 +28,15 @@ const std::array<const char*, kMacros>& OctoPunchProcessor::macroIds()
 }
 const juce::StringArray& OctoPunchProcessor::kitIds()
 {
-    static const juce::StringArray a { "level", "pan", "pitch", "start", "end", "attack", "decay", "tone", "peak", "drive", "crush", "velocity", "wander", "stumble", "reverse", "play", "overlap", "choke", "pick" };
+    static const juce::StringArray a { "level", "pan", "pitch", "start", "end", "attack", "decay", "tone", "peak", "drive", "crush", "velocity", "wander", "stumble", "reverse", "play", "overlap", "choke", "pick", "echo", "cave", "smash", "through" };
     return a;
 }
+const juce::StringArray& OctoPunchProcessor::mixIds()
+{
+    static const juce::StringArray a { "through", "amount", "echoTime", "echoRepeats", "echoLevel", "caveSize", "caveTone", "caveLevel", "smashPump", "smashGrit", "smashLevel" };
+    return a;
+}
+static constexpr double kEchoBeats[] { 0.25, 1.0 / 3, 0.375, 0.5, 0.75, 1, 1.5, 2 };
 
 juce::AudioProcessorValueTreeState::ParameterLayout OctoPunchProcessor::layout()
 {
@@ -52,6 +59,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OctoPunchProcessor::layout()
         [] (float a, float b, float x) { return a * std::pow (b / a, x); },
         [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); });
     NormalisableRange<float> loud (-48.0f, 12.0f, 0.1f, 2.2f);
+    StringArray clean, colours; for (int i = 0; i < loopsab::kNumOutputStages; ++i) { clean.add (loopsab::outputStageShortName (i)); colours.add (i == 0 ? "Nothing" : loopsab::outputStageShortName (i)); }
 
     for (int i = 0; i < kArms; ++i)
     {
@@ -86,14 +94,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout OctoPunchProcessor::layout()
         const auto noteText = [] (int v, int) { return noteName (v); };
         g->addChild (std::make_unique<AudioParameterInt> (ParameterID { id ("note"), 1 }, name ("Note"), -1, 127, arm.note, AudioParameterIntAttributes().withStringFromValueFunction (noteText).withAutomatable (false)));
         g->addChild (std::make_unique<AudioParameterInt> (ParameterID { id ("also"), 1 }, name ("Second Note"), -1, 127, arm.also, AudioParameterIntAttributes().withStringFromValueFunction (noteText).withAutomatable (false)));
+        for (const auto& [s, n] : { std::pair { "echo", "Echo" }, { "cave", "Cave" }, { "smash", "Smash" } }) g->addChild (number (id (s), name (n), { 0, 100, 0.1f }, 0, percent));
+        g->addChild (choice (id ("through"), name ("Played Through"), clean, 0));
         out.add (std::move (g));
     }
     out.add (number ("punch", "Punch", { 0, 100, 0.1f }, 0, percent), number ("squeeze", "Squeeze", { 0, 100, 0.1f }, 0, percent),
              number ("ink", "Ink", { 0, 100, 0.1f }, 0, percent), number ("dive", "Dive", { 0, 100, 0.1f }, 0, percent),
              number ("pitch", "Kit Pitch", { -24, 24, 0.01f }, 0, semis), number ("snip", "Snip", { 0, 100, 0.1f }, 0, percent),
              number ("slop", "Slop", { 0, 100, 0.1f }, 0, percent), number ("level", "Level", loud, 0, db));
-    StringArray colours; for (int i = 0; i < loopsab::kNumOutputStages; ++i) colours.add (i == 0 ? "Nothing" : loopsab::outputStageShortName (i));
     out.add (choice ("through", "Played Through", colours, 0), yesNo ("limit", "Soft Limit", true));
+    out.add (number ("amount", "Played Through Amount", { 0, 100, 0.1f }, 80, percent),
+             choice ("echoTime", "Echo Time", { "1/16", "1/8T", "1/16.", "1/8", "1/8.", "1/4", "1/4.", "1/2" }, 4), number ("echoRepeats", "Echo Repeats", { 0, 100, 0.1f }, 40, percent), number ("echoLevel", "Echo Level", loud, 0, db),
+             number ("caveSize", "Cave Size", { 0, 100, 0.1f }, 60, percent), number ("caveTone", "Cave Tone", { 0, 100, 0.1f }, 50, percent), number ("caveLevel", "Cave Level", loud, 0, db),
+             number ("smashPump", "Smash Pump", { 0, 100, 0.1f }, 40, percent), number ("smashGrit", "Smash Grit", { 0, 100, 0.1f }, 30, percent), number ("smashLevel", "Smash Level", loud, 0, db));
     StringArray channels { "Any" }; for (int i = 1; i <= 16; ++i) channels.add (String (i));
     out.add (std::make_unique<AudioParameterChoice> (ParameterID { "channel", 1 }, "MIDI Channel", channels, 0, AudioParameterChoiceAttributes().withAutomatable (false)));
     return out;
@@ -113,9 +126,11 @@ OctoPunchProcessor::OctoPunchProcessor() : AudioProcessor (outputs()), apvts (*t
     {
         const auto at = [&] (const char* id) { auto* p = apvts.getRawParameterValue (armId (i, id)); jassert (p != nullptr); return p; };
         raw[(size_t) i] = { at ("level"), at ("pan"), at ("pitch"), at ("start"), at ("end"), at ("attack"), at ("decay"), at ("tone"), at ("peak"), at ("drive"), at ("crush"), at ("velocity"), at ("wander"), at ("stumble"),
-                            at ("reverse"), at ("play"), at ("overlap"), at ("choke"), at ("pick"), at ("mute"), at ("solo"), at ("out"), at ("note"), at ("also") };
+                            at ("reverse"), at ("play"), at ("overlap"), at ("choke"), at ("pick"), at ("mute"), at ("solo"), at ("out"), at ("note"), at ("also"),
+                            at ("echo"), at ("cave"), at ("smash"), at ("through") };
     }
     for (size_t k = 0; k < kMacros; ++k) { macro[k] = apvts.getParameter (macroIds()[k]); macroWas[k] = macro[k]->getValue(); }
+    jassert (mixIds().size() == (int) mix_.size()); for (size_t k = 0; k < mix_.size(); ++k) mix_[k] = apvts.getRawParameterValue (mixIds()[(int) k]);
     through_ = apvts.getRawParameterValue ("through"); limit_ = apvts.getRawParameterValue ("limit"); channel_ = apvts.getRawParameterValue ("channel");
 
     crateFolder_ = juce::File::isAbsolutePath (Places::crate().loadFileAsString().trim()) ? juce::File (Places::crate().loadFileAsString().trim()) : juce::File();
@@ -157,6 +172,8 @@ Settings OctoPunchProcessor::read()
         a.choke = juce::roundToInt (on (r.choke)); a.pick = (Pick) juce::roundToInt (on (r.pick));
         a.silent = on (r.mute) > 0.5f || (anySolo && on (r.solo) < 0.5f); a.ownOut = on (r.out) > 0.5f;
         a.note = juce::roundToInt (on (r.note)); a.also = juce::roundToInt (on (r.also));
+        const auto send = [&] (const std::atomic<float>* p) { const float x = on (p) * 0.01f; return x * x; };       // more room at the quiet end
+        a.echo = send (r.echo); a.cave = send (r.cave); a.smash = send (r.smash); a.through = juce::roundToInt (on (r.through));
     }
     std::array<float, kMacros> v;
     for (size_t k = 0; k < kMacros; ++k)
@@ -169,6 +186,11 @@ Settings OctoPunchProcessor::read()
     auto& m = s.master;
     m.punch = v[0] * 0.01f; m.squeeze = v[1] * 0.01f; m.ink = v[2] * 0.01f; m.dive = v[3] * 0.01f; m.pitch = v[4]; m.snip = v[5] * 0.01f; m.slop = v[6] * 0.01f; m.level = gain (v[7]);
     m.through = juce::roundToInt (on (through_)); m.limit = on (limit_) > 0.5f; m.channel = juce::roundToInt (on (channel_));
+    m.amount = on (mix_[1]) * 0.01f;
+    double secs = kEchoBeats[juce::jlimit (0, 7, juce::roundToInt (on (mix_[2])))] * 60 / bpm; while (secs > 2.9) secs *= 0.5;      // very slow songs: still in time, only shorter
+    m.echoSecs = (float) secs; m.echoRepeats = on (mix_[3]) * 0.01f; m.echoLevel = gain (on (mix_[4]));
+    m.caveSize = on (mix_[5]) * 0.01f; m.caveTone = on (mix_[6]) * 0.01f; m.caveLevel = gain (on (mix_[7]));
+    m.smashPump = on (mix_[8]) * 0.01f; m.smashGrit = on (mix_[9]) * 0.01f; m.smashLevel = gain (on (mix_[10]));
     return s;
 }
 float OctoPunchProcessor::macroNow (int k) const
@@ -182,6 +204,7 @@ void OctoPunchProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     const juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     if (n == 0 || buffer.getNumChannels() < 2) { midi.clear(); return; }
+    if (auto* head = getPlayHead()) if (const auto at = head->getPosition()) if (const auto b = at->getBpm(); b && *b > 1 && *b < 2000) bpm = *b;
     std::array<std::array<float*, 2>, kArms> own {};
     for (int i = 0; i < kArms; ++i)
         if (const auto* bus = getBus (false, i + 1); bus != nullptr && bus->isEnabled())
@@ -285,7 +308,7 @@ Kit OctoPunchProcessor::collect() const
         for (const auto& id : kitIds()) s.values[id] = value (i, id.toRawUTF8());
     }
     for (const auto* id : macroIds()) if (String (id) != "level") k.values[id] = value (String (id));
-    k.values["through"] = value (String ("through"));
+    for (const auto& id : mixIds()) k.values[id] = value (id);
     return k;
 }
 
@@ -305,7 +328,7 @@ void OctoPunchProcessor::apply (const Kit& k, bool respectLocks)
         setTakes (i, s.takes, false);
         for (const auto& id : kitIds()) plain (s.values, id, armId (i, id));
     }
-    if (k.ours) { for (const auto* id : macroIds()) if (String (id) != "level") plain (k.values, id, id); plain (k.values, "through", "through"); }
+    if (k.ours) { for (const auto* id : macroIds()) if (String (id) != "level") plain (k.values, id, id); for (const auto& id : mixIds()) plain (k.values, id, id); }
     { const juce::ScopedLock sl (words); kitName_ = k.name; }
     soundsChanged++;
 }
@@ -349,7 +372,7 @@ void OctoPunchProcessor::remember()
     Moment m; m.name = kitName();
     for (int i = 0; i < kArms; ++i) { m.takes[(size_t) i] = takes (i); for (const auto& id : kitIds()) { const auto full = armId (i, id); m.values[full] = value (full); } }
     for (const auto* id : macroIds()) m.values[id] = value (String (id));
-    m.values["through"] = value (String ("through"));
+    for (const auto& id : mixIds()) m.values[id] = value (id);
     if (! moments.empty() && moments.back().takes == m.takes && moments.back().values == m.values) return;
     moments.push_back (std::move (m));
     if (moments.size() > 30) moments.erase (moments.begin());
@@ -456,7 +479,7 @@ void OctoPunchProcessor::getStateInformation (juce::MemoryBlock& out)
     auto* all = new juce::DynamicObject; const juce::var params (all);
     for (auto* q : getParameters()) if (const auto* p = dynamic_cast<const juce::RangedAudioParameter*> (q)) all->setProperty (p->paramID, p->convertFrom0to1 (p->getValue()));
     auto* o = new juce::DynamicObject; k.project = juce::var (o);
-    o->setProperty ("params", params); o->setProperty ("chosen", chosen.load()); o->setProperty ("shades", shades.load());
+    o->setProperty ("params", params); o->setProperty ("chosen", chosen.load()); o->setProperty ("shades", shades.load()); o->setProperty ("mixing", mixing.load());
     String why;
     KitFile::write (k, true, out, why);
 }
@@ -477,7 +500,7 @@ void OctoPunchProcessor::setStateInformation (const void* data, int size)
             p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().getRange().clipValue (plain)));
         }
     for (auto& c : engine.cc) c = -1;
-    chosen = juce::jlimit (0, kArms - 1, (int) k->project["chosen"]); shades = (bool) k->project["shades"];
+    chosen = juce::jlimit (0, kArms - 1, (int) k->project["chosen"]); shades = (bool) k->project["shades"]; mixing = (bool) k->project["mixing"];
     juce::StringArray lost;
     for (const auto& s : k->slots) if (s.takes != nullptr) for (auto* t : s.takes->list) if (t->missing()) lost.addIfNotAlreadyThere (t->name);
     if (! lost.isEmpty()) say ("Missing: " + lost.joinIntoString (", "));

@@ -1,4 +1,5 @@
 #include "FactoryKits.h"
+#include "OutputStage.h"
 
 namespace octo
 {
@@ -153,10 +154,10 @@ Kit factoryKit (int index)
     set (4, "pan", -30); set (5, "pan", 30); set (2, "pan", -12); set (3, "pan", 15); set (4, "level", -4); set (5, "level", -4);
     switch (index)
     {
-        case 1: set (0, "drive", 18); set (1, "drive", 22); set (1, "crush", 24); set (2, "crush", 18); set (0, "crush", 14); set (1, "wander", 0.4); set (2, "wander", 0.5); k.values["squeeze"] = 30; k.values["punch"] = 25; break;
-        case 2: for (int i : { 1, 4, 5, 6, 7 }) set (i, "wander", 1.5); set (2, "pick", 1); set (6, "pick", 1); set (6, "pan", 40); set (7, "pan", -45); k.values["dive"] = 14; break;
-        case 3: for (int i : { 1, 2, 7 }) set (i, "wander", 0.8); set (1, "level", -5); set (3, "level", -10); k.values["ink"] = 16; break;
-        case 4: set (2, "level", -9); set (3, "level", -11); break;
+        case 1: set (0, "drive", 18); set (1, "drive", 22); set (1, "crush", 24); set (2, "crush", 18); set (0, "crush", 14); set (1, "wander", 0.4); set (2, "wander", 0.5); set (6, "echo", 50); set (1, "smash", 35); k.values["echoRepeats"] = 55; k.values["squeeze"] = 30; k.values["punch"] = 25; break;
+        case 2: for (int i : { 1, 4, 5, 6, 7 }) set (i, "wander", 1.5); set (2, "pick", 1); set (6, "pick", 1); set (6, "pan", 40); set (7, "pan", -45); set (6, "echo", 45); set (3, "cave", 40); set (7, "cave", 30); k.values["dive"] = 14; break;
+        case 3: for (int i : { 1, 2, 7 }) set (i, "wander", 0.8); set (1, "level", -5); set (3, "level", -10); set (6, "through", loopsab::kOutPhone); k.values["ink"] = 16; break;
+        case 4: set (2, "level", -9); set (3, "level", -11); set (1, "cave", 45); set (7, "cave", 55); set (6, "cave", 40); k.values["caveSize"] = 85; break;
         default: k.values["punch"] = 15; k.values["squeeze"] = 12; break;
     }
     return k;
