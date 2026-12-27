@@ -4,15 +4,16 @@
 
 namespace octo
 {
-enum Kind { kKick, kSnare, kHat, kOpen, kTom, kFx, kClap, kLoop, kOther, kKinds };
+enum Kind { kKick, kSnare, kHat, kOpen, kTom, kFx, kClap, kRide, kCrash, kLoop, kOther, kKinds };
 
 const char* kindName (Kind);
 Kind kindNamed (const juce::String& nameOfASound);
 Kind kindOf (const juce::File&, const juce::File& root = {});       // by its name, and failing that by the folders it is in, up to root
+Kind kindFor (int drum);
 bool suits (Kind, int arm);
 
 // Files dropped in a heap: which arm gets what. One each first, then whoever is empty-handed, and the rest as variations.
-std::array<juce::Array<juce::File>, kArms> dealOut (const juce::Array<juce::File>&);
+std::array<juce::Array<juce::File>, kDrums> dealOut (const juce::Array<juce::File>&);
 
 class Crate : private juce::Thread, private juce::AsyncUpdater
 {

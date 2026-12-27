@@ -52,6 +52,19 @@ Wave hat (float base, float decay, float air, int seed)
         return x * (0.8f * fall (t, decay) + 0.4f * fall (t, 0.004f)) * juce::jmin (1.0f, t * 4000);
     });
 }
+// A ride is mostly ping and a crash mostly wash.
+Wave cymbal (float base, float decay, float wash, float ping, int seed)
+{
+    std::array<float, 8> ph {}; Hiss h (seed); Low l1, l2, l3; float bell = 0;
+    return make (juce::jmin (3.0f, decay * 4), [=] (float t) mutable
+    {
+        static constexpr float ratio[] { 2, 2.73f, 3.41f, 4.16f, 5.43f, 6.27f, 7.63f, 9.11f };
+        float x = 0; for (size_t i = 0; i < 8; ++i) { ph[i] += base * ratio[i] / (float) kRate; ph[i] -= std::floor (ph[i]); x += ph[i] < 0.5f ? 0.12f : -0.12f; }
+        const float n = l3 (h(), 5000 + 9000 * fall (t, decay * 0.5f)); x = x * (0.35f + ping * 0.4f) + n * wash; x -= l1 (x, 2600); x -= l2 (x, 3400);
+        bell += kTau * base * 7.1f / (float) kRate;
+        return (x * (fall (t, decay) + 0.7f * fall (t, 0.02f)) + ping * 0.22f * (std::sin (bell) + 0.6f * std::sin (bell * 1.507f)) * fall (t, decay * 0.45f)) * juce::jmin (1.0f, t * 2500);
+    });
+}
 Wave tom (float to, float bend, float decay, float skin)
 {
     float ph = 0; Hiss h (11); Low l;
@@ -92,7 +105,7 @@ Sample::Ptr wrap (const juce::String& name, const Wave& w)
     juce::String why; auto s = Sample::fromBytes (std::move (bytes), name + ".wav", {}, why); jassert (s != nullptr); return s;
 }
 
-using Sounds = std::array<std::vector<std::pair<const char*, Wave>>, kArms>;
+using Sounds = std::array<std::vector<std::pair<const char*, Wave>>, kDrums>;
 Sounds sounds (int kit)
 {
     switch (kit)
@@ -100,31 +113,36 @@ Sounds sounds (int kit)
         case 1: return { { { { "Basement Kick", kick (260, 52, 0.022f, 0.17f, 0.5f, 2.6f) } },                                   // jungle: short, bright, pitched up, slightly broken
                            { { "Basement Snare A", snare (232, 0.055f, 0.085f, 0.75f, 1500, 2.2f, 5) }, { "Basement Snare B", snare (240, 0.045f, 0.075f, 0.65f, 1900, 2.2f, 17) }, { "Basement Ghost", snare (205, 0.03f, 0.04f, 0.5f, 2400, 1.2f, 29) } },
                            { { "Basement Hat A", hat (330, 0.028f, 0.5f, 7) }, { "Basement Hat B", hat (318, 0.022f, 0.6f, 8) } },
-                           { { "Basement Ride", hat (270, 0.21f, 0.12f, 9) } },
+                           { { "Basement Open Hat", hat (322, 0.15f, 0.45f, 9) } },
                            { { "Basement Conga", tom (178, 0.35f, 0.12f, 0.6f) } }, { { "Basement Bongo", tom (322, 0.25f, 0.08f, 0.5f) } },
-                           { { "Basement Siren", zap (1700, 480, 0.16f, 0.24f, 1.4f, 0.5f) } }, { { "Basement Clap", clap (0.055f, 1700, 21) } } } };
+                           { { "Basement Siren", zap (1700, 480, 0.16f, 0.24f, 1.4f, 0.5f) } }, { { "Basement Clap", clap (0.055f, 1700, 21) } },
+                           { { "Basement Ride", cymbal (270, 0.34f, 0.25f, 0.9f, 71) } }, { { "Basement Crash", cymbal (318, 0.50f, 1.3f, 0.1f, 72) } } } };
         case 2: return { { { { "Coral Heart", kick (120, 47, 0.05f, 0.30f, 0.08f, 1.2f) } },                                     // psychedelic percussion
                            { { "Coral Slap A", tom (268, 1.3f, 0.075f, 1.2f) }, { "Coral Slap B", tom (301, 1.1f, 0.06f, 1.4f) } },
                            { { "Coral Seed A", hat (470, 0.014f, 1.2f, 31) }, { "Coral Seed B", hat (500, 0.02f, 1.4f, 32) }, { "Coral Seed C", hat (455, 0.011f, 1.0f, 33) } },
                            { { "Coral Gong", zap (612, 604, 1.0f, 0.5f, 2.4f, 1.414f) } },
                            { { "Coral Tabla Ge", tom (92, -0.35f, 0.30f, 0.25f) } }, { { "Coral Tabla Na", tom (386, 0.05f, 0.17f, 0.4f) } },
                            { { "Coral Bubbles A", bubbles (7, 380, 0.04f, 41) }, { "Coral Bubbles B", bubbles (5, 560, 0.035f, 43) }, { "Coral Bubbles C", bubbles (9, 300, 0.03f, 47) } },
-                           { { "Coral Click", zap (2300, 1500, 0.01f, 0.03f, 1.1f, 2.7f) } } } };
+                           { { "Coral Click", zap (2300, 1500, 0.01f, 0.03f, 1.1f, 2.7f) } },
+                           { { "Coral Finger Cymbal", zap (1890, 1886, 1.0f, 0.42f, 0.7f, 2.756f) } }, { { "Coral Surf", cymbal (205, 0.75f, 1.6f, 0.0f, 74) } } } };
         case 3: return { { { { "Tin Bath", kick (190, 61, 0.018f, 0.21f, 0.9f, 1.8f) } },                                        // everything is a can
                            { { "Tin Tray A", zap (430, 405, 0.05f, 0.085f, 5.5f, 1.71f) }, { "Tin Tray B", zap (447, 418, 0.05f, 0.075f, 6.0f, 1.63f) } },
                            { { "Tin Lid A", hat (612, 0.02f, 0.1f, 51) }, { "Tin Lid B", hat (655, 0.024f, 0.1f, 52) } }, { { "Tin Lid Rolling", hat (540, 0.19f, 0.05f, 53) } },
                            { { "Tin Bucket", zap (152, 118, 0.05f, 0.21f, 1.9f, 2.41f) } }, { { "Tin Mug", zap (418, 366, 0.04f, 0.13f, 1.6f, 2.76f) } },
-                           { { "Tin Saw", zap (260, 1150, 0.32f, 0.38f, 1.1f, 3.01f) } }, { { "Tin Spoons", clap (0.022f, 3600, 57) } } } };
+                           { { "Tin Saw", zap (260, 1150, 0.32f, 0.38f, 1.1f, 3.01f) } }, { { "Tin Spoons", clap (0.022f, 3600, 57) } },
+                           { { "Tin Hubcap", cymbal (415, 0.28f, 0.1f, 1.4f, 75) } }, { { "Tin Dustbin Lid", cymbal (163, 0.42f, 0.8f, 0.5f, 76) } } } };
         case 4: return { { { { "Abyss Kick", kick (175, 43, 0.03f, 0.55f, 0.18f, 1.5f) } },                                      // long, deep and polite
                            { { "Abyss Snare", snare (182, 0.09f, 0.12f, 0.8f, 1100, 1.2f, 61) } }, { { "Abyss Hat", hat (263, 0.03f, 0.05f, 63) } }, { { "Abyss Open Hat", hat (263, 0.17f, 0.05f, 63) } },
                            { { "Abyss Tom Low", tom (76, 0.5f, 0.34f, 0.1f) } }, { { "Abyss Tom High", tom (128, 0.5f, 0.26f, 0.1f) } },
-                           { { "Abyss Cowbell", zap (560, 545, 0.02f, 0.16f, 2.1f, 1.505f) } }, { { "Abyss Clap", clap (0.12f, 1100, 67) } } } };
+                           { { "Abyss Cowbell", zap (560, 545, 0.02f, 0.16f, 2.1f, 1.505f) } }, { { "Abyss Clap", clap (0.12f, 1100, 67) } },
+                           { { "Abyss Ride", cymbal (232, 0.62f, 0.3f, 0.7f, 77) } }, { { "Abyss Crash", cymbal (226, 0.80f, 1.2f, 0.1f, 78) } } } };
         default: return { { { { "Rubber Kick", kick (230, 49, 0.026f, 0.24f, 0.35f, 1.7f) } },
                             { { "Rubber Snare A", snare (196, 0.075f, 0.10f, 0.8f, 1300, 1.7f, 1) }, { "Rubber Snare B", snare (199, 0.07f, 0.095f, 0.75f, 1450, 1.7f, 2) } },
                             { { "Rubber Hat A", hat (296, 0.032f, 0.35f, 1) }, { "Rubber Hat B", hat (290, 0.028f, 0.4f, 2) }, { "Rubber Hat C", hat (302, 0.036f, 0.3f, 4) } },
                             { { "Rubber Open Hat", hat (296, 0.16f, 0.3f, 1) } },
                             { { "Rubber Tom Low", tom (98, 0.7f, 0.19f, 0.35f) } }, { { "Rubber Tom High", tom (157, 0.7f, 0.15f, 0.35f) } },
-                            { { "Rubber Duck", zap (980, 420, 0.05f, 0.11f, 1.9f, 1.0f) } }, { { "Rubber Gloves", clap (0.085f, 1300, 13) } } } };
+                            { { "Rubber Duck", zap (980, 420, 0.05f, 0.11f, 1.9f, 1.0f) } }, { { "Rubber Gloves", clap (0.085f, 1300, 13) } },
+                            { { "Rubber Ride", cymbal (252, 0.42f, 0.35f, 0.8f, 79) } }, { { "Rubber Crash", cymbal (281, 0.60f, 1.3f, 0.15f, 80) } } } };
     }
 }
 } // namespace
@@ -138,19 +156,20 @@ const juce::StringArray& factoryKitNames()
 Kit factoryKit (int index)
 {
     index = juce::jlimit (0, factoryKitNames().size() - 1, index);
-    static juce::CriticalSection lock; static std::map<int, std::array<Takes::Ptr, kArms>> made;      // shared by every instance
+    static juce::CriticalSection lock; static std::map<int, std::array<Takes::Ptr, kDrums>> made;      // shared by every instance
     Kit k; k.name = factoryKitNames()[index]; k.ours = true;
     {
         const juce::ScopedLock sl (lock);
         if (made.count (index) == 0)
         {
             const auto all = sounds (index);
-            for (size_t i = 0; i < kArms; ++i) { made[index][i] = new Takes; for (const auto& [name, w] : all[i]) made[index][i]->list.add (wrap (name, w)); }
+            for (size_t i = 0; i < kDrums; ++i) { made[index][i] = new Takes; for (const auto& [name, w] : all[i]) made[index][i]->list.add (wrap (name, w)); }
         }
-        for (size_t i = 0; i < kArms; ++i) k.slots[i].takes = made[index][i];
+        for (size_t i = 0; i < kDrums; ++i) k.slots[i].takes = made[index][i];
     }
     const auto set = [&k] (int arm, const char* id, double v) { k.slots[(size_t) arm].values[id] = v; };
     set (2, "choke", 1); set (3, "choke", 1); set (2, "level", -6); set (3, "level", -8); set (1, "level", -2); set (6, "level", -7); set (7, "level", -5);
+    set (8, "level", -9); set (9, "level", -7); set (8, "pan", 28); set (9, "pan", -24);
     set (4, "pan", -30); set (5, "pan", 30); set (2, "pan", -12); set (3, "pan", 15); set (4, "level", -4); set (5, "level", -4);
     switch (index)
     {

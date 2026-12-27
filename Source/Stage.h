@@ -33,6 +33,7 @@ public:
     int drumAt (juce::Point<float>) const;      // -1 for nobody's, kHead for the drummer's own
 
 private:
+    static bool cymbal (int drum) { return drum == 2 || drum == 3 || drum >= octo::kArms; }
     struct Limb
     {
         juce::uint32 seen = 0;
@@ -41,6 +42,7 @@ private:
         float hold = 0, power = 0, flash = 0;    // flash: 1 at a hit, falling
         double lastHit = -100, gap = 0, gapBefore = 0;
         bool empty = false, muted = false; float asleep = 0;
+        Spring go; int toward = octo::kRideDrum; double struck = -100;       // the arm's: how far it is on its way from its own drum to a cymbal, and when it last hit anything
     };
     struct Bubble { juce::Point<float> at, v; float r = 0, age = 0, life = 0; juce::Colour c; };
     struct Ring { juce::Point<float> at; float age = 1, power = 0; juce::Colour c; bool big = false; };
@@ -56,7 +58,8 @@ private:
     juce::AffineTransform bodyMove() const;
 
     OctoPunchProcessor& proc;
-    std::array<Limb, octo::kArms> limbs;
+    std::array<Limb, octo::kDrums> limbs;        // the first eight are arms as well as drums
+    octo::Reach arms;
     std::array<Bubble, 70> froth; size_t nextBubble = 0;
     std::array<Ring, 16> rings; size_t nextRing = 0;
     juce::Random dice { 8 };

@@ -1,5 +1,5 @@
 // Draws the real editor to PNGs without a window:  Snapshot <folder> [scene ...]
-// Scenes: rest, groove, fill (all at once), frenzy, asleep, muted, empty, save, small, live, mixer, mixersmall, build, buildkit; bench times the drawing instead
+// Scenes: rest, groove, fill (all at once), cymbals, frenzy, asleep, muted, empty, save, small, live, mixer, mixersmall, build, buildkit; bench times the drawing instead
 // In another skin, on another page:  <skin>:<scene>[:<page>], such as 1:groove:2
 #include "Skin.h"
 #include <iostream>
@@ -27,7 +27,7 @@ int main (int argc, char** argv)
         {
             OctoPunchProcessor p; p.setPlayConfigDetails (0, 2, 48000, 256); OctoPunchEditor e (p); e.board.wear (skin); if (e.board.view != nullptr) e.board.view->turnTo (page); auto& stage = e.board.drummer();
             const float fine = juce::jmin (2.0f, stage.finestScale()); juce::Image im (juce::Image::ARGB, juce::roundToInt ((float) stage.getWidth() * fine), juce::roundToInt ((float) stage.getHeight() * fine), true); constexpr int n = 150; const double t = juce::Time::getMillisecondCounterHiRes();
-            for (int i = 0; i < n; ++i) { if (i % (s == "benchwild" ? 3 : s == "benchidle" ? 9999 : 9) == 0) { auto& e = p.engine.seen[(size_t) (i / 3 % 8)]; e.velocity = 0.9f; e.hits++; } stage.tick (1.0 / 60); juce::Graphics g (im); g.addTransform (juce::AffineTransform::scale (fine)); stage.paint (g); }
+            for (int i = 0; i < n; ++i) { if (i % (s == "benchwild" ? 3 : s == "benchidle" ? 9999 : 9) == 0) { auto& e = p.engine.seen[(size_t) (i / 3 % octo::kDrums)]; e.velocity = 0.9f; e.hits++; } stage.tick (1.0 / 60); juce::Graphics g (im); g.addTransform (juce::AffineTransform::scale (fine)); stage.paint (g); }
             std::cout << (juce::Time::getMillisecondCounterHiRes() - t) / n << " ms a frame\n"; continue;
         }
         OctoPunchProcessor p; p.setPlayConfigDetails (0, 2, 48000, 256); p.prepareToPlay (48000, 256);
@@ -49,8 +49,9 @@ int main (int argc, char** argv)
         };
         run (1.5, {});
         if (s == "groove" || s.startsWith ("mixer") || s == "small" || s == "muted") for (int i = 0; i < 9; ++i) run (i == 8 ? 0.03 : 0.125, i % 8 == 0 ? std::vector<std::pair<int, float>> { { 0, 1.0f }, { 2, 0.7f } } : i % 8 == 4 ? std::vector<std::pair<int, float>> { { 1, 0.9f }, { 2, 0.7f }, { 7, 0.8f } } : std::vector<std::pair<int, float>> { { i == 6 ? 3 : 2, 0.5f } });
-        if (s == "fill") run (0.012, { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 5, 1 }, { 6, 1 }, { 7, 1 } });
-        if (s == "frenzy") for (int i = 0; i < 60; ++i) run (0.04, { { (i * 3) % 8, 0.9f } });
+        if (s == "fill") run (0.012, { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 5, 1 }, { 6, 1 }, { 7, 1 }, { 8, 1 }, { 9, 1 } });
+        if (s == "cymbals") { run (0.25, { { 8, 0.8f } }); run (0.25, { { 0, 0.9f } }); run (0.03, { { 8, 0.8f }, { 9, 1 } }); }      // both at once, and who reaches for them
+        if (s == "frenzy") for (int i = 0; i < 60; ++i) run (0.04, { { (i * 3) % octo::kDrums, 0.9f } });
         if (s == "asleep") run (12, {});
         if (s == "live") for (int i = 0; i < 40; ++i) { if (i % 10 == 0) p.engine.seen[(size_t) (i / 10)].hits++; while (! e.board.drummer().advance (1.0 / 60)) juce::Thread::sleep (1); if (i % 20 == 0) e.createComponentSnapshot (e.getLocalBounds(), true, 1.5f); }     // through the painter's thread, as in a window
         if (s == "strip")       // one hit, frame by frame, from the wind-up on

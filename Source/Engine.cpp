@@ -48,8 +48,15 @@ void Engine::noteOn (int note, float velocity)
 {
     bool wanted = false;
     lastNote.store (note);
-    for (int i = 0; i < kArms; ++i)
-        if (const auto& a = s.arm[(size_t) i]; a.note == note || a.also == note) { hit (i, velocity, note); wanted = true; }
+    for (int i = 0; i < kDrums; ++i)
+    {
+        const auto& a = s.arm[(size_t) i]; if (a.note != note && a.also != note) continue;
+        // The open hat stands in for the ride, and the effects for the crash, until there is one. Projects from before there were
+        // either sound as they did, and a drum that somebody else is covering for doesn't pretend to have been hit.
+        if (const int c = arms()[(size_t) i].covers; c >= 0 && a.note != note && s.arm[(size_t) c].note == note && has (c)) continue;
+        if (! has (i) && a.note == note && std::any_of (arms().begin(), arms().end(), [&] (const Arm& o) { return o.covers == i && s.arm[(size_t) (&o - arms().data())].also == note; })) continue;
+        hit (i, velocity, note); wanted = true;
+    }
     if (! wanted) strayNote.store (note);
 }
 
@@ -61,7 +68,7 @@ void Engine::noteOff (int note)
 // What it takes to make a sound as loud as this arm's sounds usually are. The usual is the average of the factory kits', so those hardly change.
 float Engine::matched (int arm, const Sample& s) const
 {
-    static constexpr std::array<float, kArms> usual { -4.5f, -5, -13.5f, -9, -5, -5, -5.5f, -8 };       // dB, by Sample::loud's reckoning
+    static constexpr std::array<float, kDrums> usual { -4.5f, -5, -13.5f, -9, -5, -5, -5.5f, -8, -6.5f, -7.5f };       // dB, by Sample::loud's reckoning
     float loud = s.loud, peak = s.peak;
     // Layers are meant to differ: they all move together, by as much as the loudest needs.
     if (this->s.arm[(size_t) arm].pick == Pick::byVelocity) for (const auto* t : takes[(size_t) arm]->list) if (t->loud > loud) { loud = t->loud; peak = t->peak; }
@@ -106,7 +113,7 @@ void Engine::hit (int arm, float velocity, int note, int wantedTake)
 
     Voice* v = nullptr;
     for (auto& c : voices) if (! c.on) { v = &c; break; }
-    if (v == nullptr)       // all 72 busy: take one that is on its way out, or else the oldest
+    if (v == nullptr)       // all of them busy: take one that is on its way out, or else the oldest
         for (auto& c : voices) if (v == nullptr || std::make_pair (! c.dying, c.order) < std::make_pair (! v->dying, v->order)) v = &c;
 
     // The arm's start and end are within the variation's own.
@@ -380,7 +387,7 @@ void Engine::master (float* l, float* r, int n)
     loudR.store (juce::jmax (pr, loudR.load (std::memory_order_relaxed) * fall), std::memory_order_relaxed);
 }
 
-void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, const std::array<std::array<float*, 2>, kArms>& own, int n, const Settings& now)
+void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, const std::array<std::array<float*, 2>, kDrums>& own, int n, const Settings& now)
 {
     s = now;
     shelf.collect (takes);
@@ -418,7 +425,7 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
         render (done, size);
 
         std::array<float, kChunk> mixL {}, mixR {}; for (auto& e : sent) for (auto& c : e) c.fill (0);
-        for (size_t i = 0; i < kArms; ++i)
+        for (size_t i = 0; i < kDrums; ++i)
         {
             auto& b = buses[i]; const auto& a = s.arm[i];
             const float to = a.silent ? 0 : a.level, tl = to * juce::jmin (1.0f, 1 - a.pan), tr = to * juce::jmin (1.0f, 1 + a.pan);
@@ -459,13 +466,13 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
 
     audition.render (left, right, n, sr);
 
-    std::array<juce::uint32, kArms> newest {}; std::array<float, kArms> head; head.fill (-1);
+    std::array<juce::uint32, kDrums> newest {}; std::array<float, kDrums> head; head.fill (-1);
     for (auto& v : voices) if (v.on && v.order >= newest[(size_t) v.arm])
     {
         newest[(size_t) v.arm] = v.order;
         const double p = v.reverse ? v.first + v.len - v.pos : v.first + v.pos;
         head[(size_t) v.arm] = (float) (p / juce::jmax (1, v.sample->length()));
     }
-    for (size_t i = 0; i < kArms; ++i) seen[i].head.store (head[i], std::memory_order_relaxed);
+    for (size_t i = 0; i < kDrums; ++i) seen[i].head.store (head[i], std::memory_order_relaxed);
 }
 } // namespace octo

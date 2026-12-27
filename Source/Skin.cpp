@@ -6,7 +6,7 @@ using juce::String; using P = juce::Point<float>;
 namespace skins
 {
 const juce::StringArray& names() { static const juce::StringArray n { "Under the sea", "Fight night", "Print sheet, tangerine", "Print sheet, red", "Print sheet, all colours" }; return n; }
-int load() { return juce::jlimit (0, kSkins - 1, names().indexOf (Places::skin().loadFileAsString().trim())); }
+int load() { const int i = names().indexOf (Places::skin().loadFileAsString().trim()); return i < 0 ? (int) fightNight : i; }
 void save (int i) { Places::skin().getParentDirectory().createDirectory(); Places::skin().replaceWithText (names()[i]); }
 juce::Path shape (const char* svg) { return juce::Drawable::parseSVGPath (svg); }
 std::unique_ptr<look::Look> look (int i)
@@ -58,9 +58,9 @@ void Ctl::Bar::paint (juce::Graphics& g) { owner.skin.drawBar (g, getLocalBounds
 Scene::Scene (Board& b, int w, int h) : Painted (w, h), board (b), proc (b.proc)
 {
     setTitle ("The drummer"); newsSeen = proc.newsCount.load(); proc.engine.strayNote = octo::kNoNote;
-    for (size_t i = 0; i < octo::kArms; ++i) limbs[i].seen = proc.engine.seen[i].hits.load();
+    for (size_t i = 0; i < octo::kDrums; ++i) limbs[i].seen = proc.engine.seen[i].hits.load();
 }
-bool Scene::anythingNew() const { for (size_t i = 0; i < octo::kArms; ++i) if (proc.engine.seen[i].hits.load() != limbs[i].seen) return true; return false; }
+bool Scene::anythingNew() const { for (size_t i = 0; i < octo::kDrums; ++i) if (proc.engine.seen[i].hits.load() != limbs[i].seen) return true; return false; }
 float Scene::due (int arm) const
 {
     const auto& l = limbs[(size_t) arm];
@@ -69,8 +69,8 @@ float Scene::due (int arm) const
 void Scene::tick (double seconds)
 {
     const float dt = (float) juce::jlimit (0.0, 0.10, seconds); now += dt;
-    bool solo = false; for (int i = 0; i < octo::kArms; ++i) solo = solo || proc.value (i, "solo") > 0.5f;
-    for (int i = 0; i < octo::kArms; ++i)
+    bool solo = false; for (int i = 0; i < octo::kDrums; ++i) solo = solo || proc.value (i, "solo") > 0.5f;
+    for (int i = 0; i < octo::kDrums; ++i)
     {
         auto& l = limbs[(size_t) i]; auto& e = proc.engine.seen[(size_t) i];
         l.muted = proc.value (i, "mute") > 0.5f || (solo && proc.value (i, "solo") < 0.5f); l.empty = proc.takes (i) == nullptr;

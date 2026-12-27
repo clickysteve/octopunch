@@ -62,11 +62,11 @@ public:
     void put (int arm, Takes::Ptr);                      // message thread
     Takes::Ptr get (int arm) const;                      // message thread
     void tidy();                                         // message thread, now and then
-    bool collect (std::array<Takes::Ptr, kArms>& mine) noexcept;   // audio thread: never waits, says whether anything changed
+    bool collect (std::array<Takes::Ptr, kDrums>& mine) noexcept;   // audio thread: never waits, says whether anything changed
     int waiting() const { const juce::ScopedLock sl (keeping); return kept.size(); }
 private:
     juce::SpinLock lock;
-    std::array<Takes::Ptr, kArms> now;
+    std::array<Takes::Ptr, kDrums> now;
     std::atomic<bool> changed { false };
     juce::CriticalSection keeping;      // hosts restore projects on whatever thread they like
     juce::ReferenceCountedArray<Takes> kept;

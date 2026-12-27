@@ -9,7 +9,7 @@ namespace
 enum Held { glove, stick, mallet, hammer, slap };
 // Where each arm works. `hit` is where what it holds lands, `down` and `up` the way it points then and when lifted.
 struct Spot { P drum, hit; float reach; P down, up, raise; P shoulder, elbow; Held held; float size; int light; };
-const std::array<Spot, octo::kArms> spots { {
+const std::array<Spot, octo::kDrums> spots { {
     //  drum          hit           reach  down             up                raise         shoulder      elbow         held    size  light
     { { 560, 372 }, { 556, 372 },   0,   {  0.55f, 0.83f }, {  0.75f, 0.66f }, { -78, -52 }, { -34, 82 },  { -62, 26 },  glove,  76, 1 },
     { { 316, 378 }, { 334, 366 },  64,   { -0.82f, 0.57f }, { -0.62f, -0.78f }, {  4, -30 }, { -74, 74 },  { -48, 30 },  stick,  64, 0 },
@@ -19,8 +19,11 @@ const std::array<Spot, octo::kArms> spots { {
     { { 746, 264 }, { 738, 256 },  50,   {  0.55f, 0.83f }, {  0.62f, -0.78f }, { -2, -20 }, {  94, 62 },  {  30, -40 }, mallet, 50, 2 },
     { { 1042, 366 },{ 1012, 350 }, 66,   {  0.86f, 0.51f }, {  0.62f, -0.78f }, { -10, -18 }, { 86, 70 },  {  130, 34 }, hammer, 50, 3 },
     { { 806, 392 }, { 794, 368 },   0,   {  0.50f, 0.86f }, {  0.80f, -0.60f }, { -16, -58 }, { 66, 80 },  {  56, 26 },  slap,   58, 2 },
+    // the ride and the crash have nobody of their own, so only the first few of these count
+    { { 838, 190 }, { 816, 185 },   0,   {  0.80f, 0.60f }, {}, {}, {}, {}, stick, 62, 2 },
+    { { 1044, 208 },{ 1020, 202 },  0,   {  0.80f, 0.60f }, {}, {}, {}, {}, stick, 60, 3 },
 } };
-const std::array<P, 4> lights { { { 66, 168 }, { 296, 162 }, { 824, 162 }, { 1050, 172 } } };
+const std::array<P, 4> lights { { { 66, 168 }, { 296, 162 }, { 742, 164 }, { 946, 160 } } };
 const P home { 560, 184 };
 
 P lerp (P a, P b, float t) { return a + (b - a) * t; }
@@ -33,7 +36,7 @@ Path oval (P c, float rx, float ry) { Path p; p.addEllipse (c.x - rx, c.y - ry, 
 Stage::Stage (OctoPunchProcessor& p) : Painted (W, H), proc (p)
 {
     blank = sea; setTitle ("The drummer");
-    for (size_t i = 0; i < octo::kArms; ++i) { limbs[i].seen = p.engine.seen[i].hits.load(); limbs[i].lift.x = 0.7f; }
+    for (size_t i = 0; i < octo::kDrums; ++i) { limbs[i].seen = p.engine.seen[i].hits.load(); limbs[i].lift.x = 0.7f; }
     newsSeen = p.newsCount.load(); p.engine.strayNote = octo::kNoNote;
     shadesDown = p.shades ? 1.0f : 0.0f;
     soundsChanged();
@@ -42,7 +45,7 @@ Stage::Stage (OctoPunchProcessor& p) : Painted (W, H), proc (p)
 
 void Stage::soundsChanged()
 {
-    for (int i = 0; i < octo::kArms; ++i) limbs[(size_t) i].empty = proc.takes (i) == nullptr;
+    for (int i = 0; i < octo::kDrums; ++i) limbs[(size_t) i].empty = proc.takes (i) == nullptr;
     // Words are only ever drawn on this thread, so the painter gets a picture of them.
     const juce::Rectangle<float> r (4 * 104, 4 * 62); juce::Image im (juce::Image::ARGB, (int) r.getWidth(), (int) r.getHeight(), true);
     { juce::Graphics g (im); g.setColour (ink); g.setFont (font (76, true)); g.drawFittedText (proc.kitName().toUpperCase(), r.toNearestInt(), juce::Justification::centred, 3, 0.6f); }
@@ -50,7 +53,7 @@ void Stage::soundsChanged()
 }
 
 Stage::~Stage() { stopPainting(); }
-bool Stage::anythingNew() const { for (size_t i = 0; i < octo::kArms; ++i) if (proc.engine.seen[i].hits.load() != limbs[i].seen) return true; return false; }
+bool Stage::anythingNew() const { for (size_t i = 0; i < octo::kDrums; ++i) if (proc.engine.seen[i].hits.load() != limbs[i].seen) return true; return false; }
 
 // ---------- movement ----------
 AffineTransform Stage::bodyMove() const
@@ -60,7 +63,7 @@ AffineTransform Stage::bodyMove() const
 }
 P Stage::shoulder (int arm) const { return spots[(size_t) arm].shoulder.transformedBy (bodyMove()); }
 
-void Stage::strike (int arm, float velocity)
+void Stage::strike (int arm, float velocity)       // or drum, really: which arm does it is for Reach to say
 {
     auto& l = limbs[(size_t) arm]; const auto& s = spots[(size_t) arm]; const auto c = octo::armColour (arm);
     const double gap = now - l.lastHit;
@@ -68,8 +71,10 @@ void Stage::strike (int arm, float velocity)
     l.power = velocity; l.asleep = 0;
     heat = juce::jmin (30.0f, heat + 1);
     if (l.muted) return;
-    l.lift.x = 0; l.lift.v = 0; l.hold = 0.020f + 0.012f * velocity; l.flash = 0.35f + 0.65f * velocity;
-    l.wobble.v += (arm == 2 || arm == 3 ? 9.0f : 6.0f) * (0.3f + velocity) * ((l.wobble.v > 0) ? 1 : -1);
+    auto& a = limbs[(size_t) arms.strike (arm, now)]; a.struck = now; a.asleep = 0; a.lift.x = 0; a.lift.v = 0; a.hold = 0.020f + 0.012f * velocity;
+    if (arm >= octo::kArms) { a.toward = arm; a.go.x = 1; } else a.go.x = 0;
+    a.go.v = 0; l.flash = 0.35f + 0.65f * velocity;
+    l.wobble.v += (cymbal (arm) ? 9.0f : 6.0f) * (0.3f + velocity) * ((l.wobble.v > 0) ? 1 : -1);
     gaze = unit (s.hit - home) * 9.0f;
     rings[nextRing++ % rings.size()] = { s.hit, 0, velocity, c, arm == 0 };
     const int froths = velocity > 0.4f ? 1 + (int) (velocity * 3) : 0;
@@ -88,9 +93,10 @@ void Stage::bubbles (P at, juce::Colour c, int count, float power)
 void Stage::place (int arm, float dt)
 {
     auto& l = limbs[(size_t) arm]; const auto& s = spots[(size_t) arm];
+    const auto& far = spots[(size_t) l.toward]; const float go = juce::jlimit (0.0f, 1.0f, l.go.x); const P hit = lerp (s.hit, far.hit, go), down = unit (lerp (s.down, far.down, go));
     const float t = l.lift.x, sway = std::sin ((float) now * 1.3f + (float) arm * 1.9f);
-    const float a0 = std::atan2 (s.down.y, s.down.x), a1 = std::atan2 (s.up.y, s.up.x), turn = a0 + (a1 - a0) * t + 0.06f * sway * juce::jmin (1.0f, t * 3);
-    const P way (std::cos (turn), std::sin (turn)), handDown = s.hit - s.down * s.reach;
+    const float a0 = std::atan2 (down.y, down.x), a1 = std::atan2 (s.up.y, s.up.x), turn = a0 + (a1 - a0) * t + 0.06f * sway * juce::jmin (1.0f, t * 3);
+    const P way (std::cos (turn), std::sin (turn)), handDown = hit - down * s.reach;
     l.hand = handDown + s.raise * t + P (2.5f * sway, 2.0f * std::cos ((float) now * 1.1f + (float) arm)) * juce::jmin (1.0f, t * 3);
     if (l.asleep > 0) l.hand += (arm == 4 || arm == 5 ? P (0, 26) : P ((home.x - l.hand.x) * 0.22f, 34)) * l.asleep;       // nothing to do: let it hang
     l.bead = l.hand + way * s.reach;
@@ -106,14 +112,15 @@ void Stage::tick (double seconds)
 {
     const float dt = (float) juce::jlimit (0.0, 0.10, seconds);
     now += dt;
-    bool solo = false; for (int i = 0; i < octo::kArms; ++i) solo = solo || proc.value (i, "solo") > 0.5f;
-    for (int i = 0; i < octo::kArms; ++i)
+    bool solo = false; for (int i = 0; i < octo::kDrums; ++i) solo = solo || proc.value (i, "solo") > 0.5f;
+    arms.settle (now);
+    for (int i = 0; i < octo::kDrums; ++i)
     {
         auto& l = limbs[(size_t) i]; auto& e = proc.engine.seen[(size_t) i];
         l.muted = proc.value (i, "mute") > 0.5f || (solo && proc.value (i, "solo") < 0.5f);
         if (const auto h = e.hits.load(); h != l.seen) { l.seen = h; strike (i, e.velocity.load()); }
 
-        const float idle = (float) (now - l.lastHit);
+        const float idle = (float) (now - juce::jmax (l.struck, l.lastHit));
         float up = idle < 2.5f ? 0.72f + 0.38f * l.power : 0.62f;
         // If this arm is keeping time, it knows when the next one is due: lift a little higher, and lean in.
         if (l.gap > 0.16 && l.gap < 1.3 && std::abs (l.gap - l.gapBefore) < 0.14 * l.gap)
@@ -125,14 +132,14 @@ void Stage::tick (double seconds)
         if (l.hold > 0) l.hold -= dt;
         else for (int k = 0; k < 4; ++k) l.lift.step (up, idle < 0.35f ? 27.0f : 14.0f, 0.62f, dt / 4);
         l.lift.x = juce::jmax (0.0f, l.lift.x);
-        for (int k = 0; k < 4; ++k) l.wobble.step (0, i == 2 || i == 3 ? 17.0f : 30.0f, 0.13f, dt / 4);
+        for (int k = 0; k < 4; ++k) { l.wobble.step (0, i >= octo::kArms ? 11.0f : cymbal (i) ? 17.0f : 30.0f, 0.13f, dt / 4); if (i < octo::kArms) l.go.step (arms.at[(size_t) i] == i ? 0.0f : 1.0f, 16, 0.8f, dt / 4); }
         l.flash = juce::jmax (0.0f, l.flash - dt * (l.flash > 0.5f ? 5.0f : 2.8f));
     }
     for (int k = 0; k < 4; ++k)
     {
         bob.step (0, 19, 0.42f, dt / 4); tilt.step (0.02f * std::sin ((float) now * 0.9f), 12, 0.45f, dt / 4); crab.step (0, 16, 0.35f, dt / 4);
         const bool bored = now - hitLast > 1.6;
-        const P want = dragging ? P (0, 9) : over >= 0 && over < octo::kArms && bored ? unit (spots[(size_t) over].drum - home) * 9.0f : bored ? P (5 * std::sin ((float) now * 0.5f), 2) : gaze;
+        const P want = dragging ? P (0, 9) : over >= 0 && over < octo::kDrums && bored ? unit (spots[(size_t) over].drum - home) * 9.0f : bored ? P (5 * std::sin ((float) now * 0.5f), 2) : gaze;
         gazeX.step (want.x, 24, 0.8f, dt / 4); gazeY.step (want.y, 24, 0.8f, dt / 4);
     }
     for (int i = 0; i < octo::kArms; ++i) place (i, dt);
@@ -185,7 +192,7 @@ void Stage::draw (juce::Graphics& g)
     paintCrab (g);
 
     paintBody (g);
-    for (int i : { 2, 3, 6 }) paintDrum (g, i);
+    for (int i : { 8, 9, 2, 3, 6 }) paintDrum (g, i);
     paintArm (g, 6);                                    // the long way round, behind the tom
     for (int i : { 4, 5, 7, 1, 0 }) paintDrum (g, i);
     for (int i : { 2, 3, 4, 5, 7, 1, 0 }) paintArm (g, i);
@@ -212,7 +219,7 @@ void Stage::draw (juce::Graphics& g)
         g.setColour (cream.withAlpha (0.9f * a)); g.drawEllipse (disc (b.at, b.r), 1.4f);
     }
 
-    std::array<float, 9> jolt {}; for (size_t i = 0; i < 9; ++i) jolt[i] = limbs[i % 8].flash * (limbs[i % 8].muted ? 0.0f : 1.0f);
+    std::array<float, 9> jolt {}; for (size_t i = 0; i < 9; ++i) jolt[i] = limbs[i].flash * (limbs[i].muted ? 0.0f : 1.0f);
     drawLogo (g, { 34, 28, 400, 41 }, jolt);
 }
 
@@ -233,7 +240,7 @@ void Stage::drawWords (juce::Graphics& g)
     {
         const auto r = juce::Rectangle<float> (300, 34).withCentre ({ 560, 30 });
         g.setColour (mustard); g.fillRoundedRectangle (r, 6); g.setColour (ink); g.drawRoundedRectangle (r, 6, 2.5f); g.setFont (font (16, true));
-        g.drawText (dropOn >= 0 && dropOn < octo::kArms ? "Drop it on " + juce::String (octo::arms()[(size_t) dropOn].name) : juce::String ("Drop, and I'll hand them out"), r, juce::Justification::centred);
+        g.drawText (dropOn >= 0 && dropOn < octo::kDrums ? "Drop it on " + juce::String (octo::arms()[(size_t) dropOn].name) : juce::String ("Drop, and I'll hand them out"), r, juce::Justification::centred);
     }
 }
 
@@ -266,7 +273,8 @@ void Stage::paintSet (juce::Graphics& g)
         Path p; p.startNewSubPath (x, top); p.lineTo (x, foot - 22); p.startNewSubPath (x - 24, foot); p.lineTo (x, foot - 30); p.lineTo (x + 24, foot); p.startNewSubPath (x, foot - 30); p.lineTo (x, foot + 4);
         g.setColour (ink); g.strokePath (p, pen (9)); g.setColour (chrome); g.strokePath (p, pen (4));
     };
-    stand (188, 262, 418); stand (932, 262, 418); stand (316, 392, 428); stand (1042, 372, 420);
+    stand (188, 262, 418); stand (932, 262, 418); stand (316, 392, 428); stand (1042, 372, 420); stand (838, 190, 418);
+    { Path p; p.startNewSubPath (1044, 208); p.lineTo (1102, 262); p.lineTo (1102, 398); p.startNewSubPath (1084, 420); p.lineTo (1102, 392); p.lineTo (1116, 420); g.setColour (ink); g.strokePath (p, pen (9)); g.setColour (chrome); g.strokePath (p, pen (4)); }
     { Path p; p.startNewSubPath (392, 296); p.lineTo (500, 352); p.startNewSubPath (728, 296); p.lineTo (620, 352); g.setColour (ink); g.strokePath (p, pen (10)); g.setColour (chrome); g.strokePath (p, pen (5)); }
 
     // an amp for the crab to stand on
@@ -279,7 +287,7 @@ void Stage::paintSet (juce::Graphics& g)
 // Four jellyfish on lighting duty. Each one shines on the drums below it, in the colour of whichever was hit.
 void Stage::paintLights (juce::Graphics& g)
 {
-    for (int i = 0; i < octo::kArms; ++i)
+    for (int i = 0; i < octo::kDrums; ++i)
     {
         const auto& l = limbs[(size_t) i]; if (l.flash < 0.03f || l.muted) continue;
         const auto& s = spots[(size_t) i]; const P from = lights[(size_t) s.light], to = s.drum; const P n = across (unit (to - from));
@@ -289,7 +297,7 @@ void Stage::paintLights (juce::Graphics& g)
     for (size_t k = 0; k < lights.size(); ++k)
     {
         float glow = 0; juce::Colour c (0xffb58bd8);
-        for (size_t i = 0; i < octo::kArms; ++i) if (spots[i].light == (int) k && ! limbs[i].muted && limbs[i].flash > glow) { glow = limbs[i].flash; c = juce::Colour (0xffb58bd8).interpolatedWith (octo::armColour ((int) i), juce::jmin (1.0f, glow * 1.6f)); }
+        for (size_t i = 0; i < octo::kDrums; ++i) if (spots[i].light == (int) k && ! limbs[i].muted && limbs[i].flash > glow) { glow = limbs[i].flash; c = juce::Colour (0xffb58bd8).interpolatedWith (octo::armColour ((int) i), juce::jmin (1.0f, glow * 1.6f)); }
         const float t = (float) now + (float) k * 1.7f, puff = 1 + 0.06f * std::sin (t * 1.6f) + 0.18f * glow;
         const P at = lights[k] + P (6 * std::sin (t * 0.7f), 5 * std::cos (t * 0.9f));
         for (int j = -2; j <= 2; ++j)
@@ -432,6 +440,15 @@ void Stage::paintDrum (juce::Graphics& g, int i)
         { juce::Image words; { const juce::SpinLock::ScopedLockType sl (wordsLock); words = kit; } g.setOpacity (1); g.drawImage (words, juce::Rectangle<float> (104, 62).withCentre (c + P (0, 12))); }
         if (give > 0) { g.setColour (ink.withAlpha (0.16f)); g.fillEllipse (disc (s.hit, 40)); }
     }
+    else if (i >= octo::kArms)       // one plate, bigger, and it takes its time to settle
+    {
+        const auto metal = brass.interpolatedWith (col, i == octo::kRideDrum ? 0.20f : 0.45f); const float r = s.size, tip = i == octo::kRideDrum ? 0.10f : -0.12f;
+        const auto on = AffineTransform::rotation (tip + 0.085f * w - 0.10f * (now - l.lastHit < 0.12 && ! l.muted ? l.power : 0.0f)).translated (s.drum);
+        Path p; p.addEllipse (-r, -r * 0.26f, 2 * r, r * 0.52f); p.applyTransform (on); halo (p); inked (g, p, metal.interpolatedWith (cream, 0.7f * l.flash));
+        for (float q : { 0.80f, 0.60f }) { Path o; o.addEllipse (-r * q, -r * 0.26f * q, 2 * r * q, r * 0.52f * q); o.applyTransform (on); g.setColour (metal.darker (0.35f).withAlpha (0.7f)); g.strokePath (o, pen (1.8f)); }
+        Path b; b.startNewSubPath (-16, 0); b.cubicTo (-12, -17, 12, -17, 16, 0); b.quadraticTo (0, 6, -16, 0); b.closeSubPath(); b.applyTransform (on); inked (g, b, metal.brighter (0.25f), 2.5f);
+        const P top = P (0, -12).transformedBy (on); g.setColour (ink); g.drawLine (top.x, top.y + 2, top.x, top.y - 11, 7); g.setColour (col); g.drawLine (top.x, top.y, top.x, top.y - 9, 3.5f);
+    }
     else if (i == 2 || i == 3)
     {
         const bool open = i == 3; const float apart = open ? 9 + 1.5f * std::abs (w) : 3.5f + juce::jmax (0.0f, 2 * w), side = s.hit.x < s.drum.x ? -1.0f : 1.0f;
@@ -492,7 +509,7 @@ void Stage::paintDrum (juce::Graphics& g, int i)
     if (l.empty) g.endTransparencyLayer();
     if (l.muted)            // a towel over it, the way it has always been done
     {
-        const float hw = juce::jmin (46.0f, s.size * 0.72f); const P c = s.drum + P (0, i == 0 ? -s.size + 6 : i == 2 || i == 3 ? -12.0f : i == 6 ? -22.0f : i == 7 ? -26.0f : -10.0f);
+        const float hw = juce::jmin (46.0f, s.size * 0.72f); const P c = s.drum + P (0, i == 0 ? -s.size + 6 : cymbal (i) ? -12.0f : i == 6 ? -22.0f : i == 7 ? -26.0f : -10.0f);
         Path t; t.startNewSubPath (c.x - hw, c.y); t.quadraticTo (c.x, c.y - 9, c.x + hw, c.y); t.lineTo (c.x + hw + 4, c.y + 44); t.quadraticTo (c.x + hw * 0.5f, c.y + 52, c.x, c.y + 45); t.quadraticTo (c.x - hw * 0.5f, c.y + 39, c.x - hw - 3, c.y + 47); t.closeSubPath(); inked (g, t, cream);
         juce::Graphics::ScopedSaveState s2 (g); g.reduceClipRegion (t); g.setColour (juce::Colour (0xff2b8f8a)); g.fillRect (c.x - 70, c.y + 26, 140.0f, 5.0f); g.fillRect (c.x - 70, c.y + 34, 140.0f, 5.0f);
     }
@@ -542,7 +559,7 @@ void Stage::paintArm (juce::Graphics& g, int i)
 void Stage::paintHeld (juce::Graphics& g, int i)
 {
     const auto& l = limbs[(size_t) i]; const auto& s = spots[(size_t) i]; const auto col = octo::armColour (i);
-    const P h = l.hand; const P way = s.reach > 0 ? unit (l.bead - l.hand) : P(); const float fresh = (float) (now - l.lastHit);
+    const P h = l.hand; const P way = s.reach > 0 ? unit (l.bead - l.hand) : P(); const float fresh = (float) (now - juce::jmax (l.struck, l.lastHit));
     if (s.held == glove)
     {
         // out of the way when lifted, and nearer to us, so bigger
@@ -586,9 +603,9 @@ void Stage::paintHeld (juce::Graphics& g, int i)
 int Stage::drumAt (P p) const
 {
     int best = -1; float nearest = 1.0f;
-    for (int i = 0; i < octo::kArms; ++i)
+    for (int i = 0; i < octo::kDrums; ++i)
     {
-        const auto& s = spots[(size_t) i]; const float r = i == 2 || i == 3 ? 62.0f : i == 7 ? 60.0f : s.size + 8;
+        const auto& s = spots[(size_t) i]; const float r = cymbal (i) ? 62.0f : i == 7 ? 60.0f : s.size + 8;
         const P c = s.drum + P (0, i == 1 || i == 4 || i == 5 ? 18.0f : i == 7 ? -6.0f : 0.0f);
         if (const float d = p.getDistanceFrom (c) / r; d < nearest) { nearest = d; best = i; }
     }
@@ -623,6 +640,6 @@ void Stage::filesDropped (const juce::StringArray& names, int x, int y)
     const int i = drumAt ({ (float) x, (float) y }); dragging = false; dropOn = -1;
     juce::Array<juce::File> files; for (const auto& n : names) files.add (juce::File (n));
     const bool sound = std::any_of (files.begin(), files.end(), [] (const auto& f) { return ! f.isDirectory() && octo::Sample::looksReadable (f); });
-    if (i >= 0 && i < octo::kArms && sound) { if (onChoose) onChoose (i); proc.load (i, files, false); }
+    if (i >= 0 && i < octo::kDrums && sound) { if (onChoose) onChoose (i); proc.load (i, files, false); }
     else proc.loadHeap (files);
 }

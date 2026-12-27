@@ -43,7 +43,7 @@ and `1:strip` one punch, frame by frame.
 
 ## How it fits together
 
-- `Arms.h` holds the eight arms: notes, names, colours. They are Grid Theory's default lanes; change them together.
+- `Arms.h` holds the ten drums: notes, names, colours, and which of the eight arms reaches for the ride and the crash. They are Grid Theory's default lanes; change them together. The ride and the crash are last, so that nothing automation knows by number moves.
 - `Engine` is everything on the audio thread. It never allocates, locks or waits. Sounds reach it through `Shelf`, which also makes sure they are deleted somewhere else.
 - `KitFile` reads and writes slopfactory-core's kit format. A DAW project is the same thing with a little more in it.
 - `Stage` is the drummer. It reads a few atomics that the engine leaves out for it, and draws on a thread of its own, so neither the audio nor the host's window waits for it.

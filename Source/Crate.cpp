@@ -19,18 +19,20 @@ static Kind read (const juce::String& text)
 
     if (any ({ "loop", "loops", "bar", "bars", "break", "breaks", "breakbeat", "groove", "song" }) || has ({ "drumloop" })) return kLoop;
     const bool hat = any ({ "hh", "hat", "hats", "hihat", "hihats" }) || has ({ "hihat" });
-    if (any ({ "oh", "ohh", "hho", "ride", "rides", "rd" }) || (hat && any ({ "open", "op" })) || has ({ "openhat", "openhh", "hatopen", "openhihat" })) return kOpen;
+    if (any ({ "oh", "ohh", "hho" }) || (hat && any ({ "open", "op" })) || has ({ "openhat", "openhh", "hatopen", "openhihat" })) return kOpen;
+    if (any ({ "ride", "rides", "rd" })) return kRide;
+    if (any ({ "crash", "crashes", "cy", "cym", "cymbal", "cymbals", "splash", "china" })) return kCrash;
     if (hat || any ({ "ch", "chh", "hhc", "closed", "shaker", "shakers", "shk" }) || has ({ "closedhat", "closedhh" })) return kHat;
     if (any ({ "bd", "kik", "kck", "kd" }) || has ({ "kick", "bassdrum", "bass drum" })) return kKick;
     if (any ({ "clap", "claps", "cp", "clp", "snap", "snaps", "rim", "rims", "rimshot", "rs", "clave", "claves", "clav" }) || has ({ "handclap" })) return kClap;
     if (any ({ "sn", "sd", "snr" }) || has ({ "snare" })) return kSnare;
     if (any ({ "tom", "toms", "lt", "mt", "ht", "conga", "congas", "bongo", "bongos", "tabla", "tablas", "timbale", "djembe", "udu" }) || has ({ "floortom" })) return kTom;
-    if (any ({ "fx", "sfx", "crash", "crashes", "cy", "cym", "cymbal", "cymbals", "cowbell", "cb", "perc", "percs", "percussion", "zap", "laser", "noise", "noises", "glitch", "vox", "vocal", "stab", "impact",
+    if (any ({ "fx", "sfx", "cowbell", "cb", "perc", "percs", "percussion", "zap", "laser", "noise", "noises", "glitch", "vox", "vocal", "stab", "impact",
                "effect", "effects", "bell", "bells", "scratch", "foley", "misc" })) return kFx;
     return kOther;
 }
 
-const char* kindName (Kind k) { static constexpr const char* n[] { "Kick", "Snare", "Hat", "Open hat", "Tom", "FX", "Clap", "Loop", "" }; return n[(size_t) juce::jlimit (0, (int) kOther, (int) k)]; }
+const char* kindName (Kind k) { static constexpr const char* n[] { "Kick", "Snare", "Hat", "Open hat", "Tom", "FX", "Clap", "Ride", "Crash", "Loop", "" }; return n[(size_t) juce::jlimit (0, (int) kOther, (int) k)]; }
 Kind kindNamed (const juce::String& s) { return read (s.contains (".") ? s.upToLastOccurrenceOf (".", false, false) : s); }
 
 Kind kindOf (const juce::File& f, const juce::File& root)
@@ -41,20 +43,21 @@ Kind kindOf (const juce::File& f, const juce::File& root)
     return k;
 }
 
-bool suits (Kind k, int arm)
+Kind kindFor (int drum)
 {
-    static constexpr Kind wants[] { kKick, kSnare, kHat, kOpen, kTom, kTom, kFx, kClap };
-    return wants[(size_t) arm] == k;
+    static constexpr std::array<Kind, kDrums> wants { kKick, kSnare, kHat, kOpen, kTom, kTom, kFx, kClap, kRide, kCrash };
+    return wants[(size_t) drum];
 }
+bool suits (Kind k, int arm) { return kindFor (arm) == k; }
 
-std::array<juce::Array<juce::File>, kArms> dealOut (const juce::Array<juce::File>& files)
+std::array<juce::Array<juce::File>, kDrums> dealOut (const juce::Array<juce::File>& files)
 {
-    std::array<juce::Array<juce::File>, kArms> out; juce::Array<juce::File> left, still;
+    std::array<juce::Array<juce::File>, kDrums> out; juce::Array<juce::File> left, still;
     const auto root = files.isEmpty() ? juce::File() : files[0].getParentDirectory();
     for (const auto& f : files)
     {
         const auto k = kindOf (f, root); bool done = false;
-        for (int i = 0; i < kArms && ! done; ++i) if (out[(size_t) i].isEmpty() && suits (k, i)) { out[(size_t) i].add (f); done = true; }
+        for (int i = 0; i < kDrums && ! done; ++i) if (out[(size_t) i].isEmpty() && suits (k, i)) { out[(size_t) i].add (f); done = true; }
         if (! done) left.add (f);
     }
     for (const auto& f : left)
@@ -66,7 +69,7 @@ std::array<juce::Array<juce::File>, kArms> dealOut (const juce::Array<juce::File
     for (const auto& f : still)
     {
         const auto k = kindOf (f, root);
-        for (int i = 0; i < kArms; ++i) if (suits (k, i) && out[(size_t) i].size() < kMaxTakes) { out[(size_t) i].add (f); break; }
+        for (int i = 0; i < kDrums; ++i) if (suits (k, i) && out[(size_t) i].size() < kMaxTakes) { out[(size_t) i].add (f); break; }
     }
     return out;
 }
@@ -108,6 +111,7 @@ juce::File Crate::pick (int arm, juce::Random& r) const
 {
     const juce::ScopedLock sl (lock);
     for (int k = 0; k < kKinds; ++k) if (suits ((Kind) k, arm) && ! piles[(size_t) k].isEmpty()) return piles[(size_t) k][r.nextInt (piles[(size_t) k].size())];
+    if (arm == kRideDrum || arm == kCrashDrum) for (auto k : { kCrash, kRide, kOpen }) if (! piles[(size_t) k].isEmpty()) return piles[(size_t) k][r.nextInt (piles[(size_t) k].size())];       // some sort of cymbal
     // Nothing by that name. Unlabelled sounds next, then anything short, then loops: a slice of a break is still a drum.
     if (! piles[kOther].isEmpty()) return piles[kOther][r.nextInt (piles[kOther].size())];
     int n = 0; for (int k = 0; k < kLoop; ++k) n += piles[(size_t) k].size();

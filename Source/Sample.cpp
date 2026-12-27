@@ -147,7 +147,7 @@ void Shelf::tidy()
         if (kept.getObjectPointerUnchecked (i)->getReferenceCount() == 1) kept.remove (i);
 }
 
-bool Shelf::collect (std::array<Takes::Ptr, kArms>& mine) noexcept
+bool Shelf::collect (std::array<Takes::Ptr, kDrums>& mine) noexcept
 {
     if (! changed.load (std::memory_order_acquire)) return false;
     const juce::SpinLock::ScopedTryLockType sl (lock);

@@ -1,4 +1,4 @@
-// The other half of the window: a fader for everybody, three effects to share, and what it is all played through.
+// The other half of the window: a fader for every drum, three effects to share, and what it is all played through.
 #pragma once
 #include "Controls.h"
 

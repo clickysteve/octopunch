@@ -139,21 +139,21 @@ private:
                            *reverse, *play, *overlap, *choke, *pick, *mute, *solo, *out, *note, *also,
                            *echo, *cave, *smash, *through;
     };
-    std::array<Raw, octo::kArms> raw;
+    std::array<Raw, octo::kDrums> raw;
     std::array<juce::RangedAudioParameter*, octo::kMacros> macro {};
     std::array<float, octo::kMacros> macroWas {};
     std::atomic<float> *through_ = nullptr, *limit_ = nullptr, *channel_ = nullptr;
     std::array<std::atomic<float>*, 12> mix_ {};      // in the order of mixIds()
     double bpm = 120;
 
-    struct Moment { std::map<juce::String, float> values; std::array<octo::Takes::Ptr, octo::kArms> takes; juce::String name; std::shared_ptr<const octo::Baggage> baggage; };
+    struct Moment { std::map<juce::String, float> values; std::array<octo::Takes::Ptr, octo::kDrums> takes; juce::String name; std::shared_ptr<const octo::Baggage> baggage; };
     Moment present() const; static bool same (const Moment&, const Moment&);
     static constexpr int kMostSteps = 200, kMostSounds = 30;        // changes of sound are fewer, because each may hold on to eight samples
     std::vector<Moment> moments; juce::uint32 stamp = 0;            // stamp: changes whenever moments does
     struct { juce::String what; juce::uint32 stamp = 0, at = 0; bool added = false; } touched;
     juce::CriticalSection words; juce::String kitName_, news_; std::shared_ptr<const octo::Baggage> baggage_ { std::make_shared<octo::Baggage>() };
     juce::File crateFolder_; bool shuffleWhenReady = false;
-    std::array<int, octo::kArms> asked {};      // so a slow load can't land on top of a newer one
+    std::array<int, octo::kDrums> asked {};      // so a slow load can't land on top of a newer one
     int listening = 0; juce::Random dice;
     juce::ThreadPool pool { juce::ThreadPoolOptions{}.withThreadName ("Octo Punch loader").withNumberOfThreads (1) };
     JUCE_DECLARE_WEAK_REFERENCEABLE (OctoPunchProcessor)

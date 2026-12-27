@@ -49,7 +49,7 @@ static float differ (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<
 
 static void factory()
 {
-    Plug p; for (int k = 0; k < factoryKitNames().size(); ++k) { on ([&] { p->loadFactory (k); }); for (int i = 0; i < kArms; ++i) { CHECK (p.count (i) > 0); const float m = p.play ({ arms()[(size_t) i].note }).getMagnitude (0, 9600); CHECK (m > 0.02f); CHECK (m <= 1.0f); } }
+    Plug p; for (int k = 0; k < factoryKitNames().size(); ++k) { on ([&] { p->loadFactory (k); }); for (int i = 0; i < kDrums; ++i) { CHECK (p.count (i) > 0); const float m = p.play ({ arms()[(size_t) i].note }).getMagnitude (0, 9600); CHECK (m > 0.02f); CHECK (m <= 1.0f); } }
 }
 static void loading()
 {
@@ -60,10 +60,10 @@ static void loading()
     on ([&] { p->removeTake (1, 0); }); CHECK (p.count (1) == 2); CHECK (p.name (1) == "b.wav");
     on ([&] { p->goBack(); }); CHECK (p.count (1) == 3);
     on ([&] { p->load (4, { a }, false); p->load (4, { c }, false); }); CHECK (until ([&] { return ! p->isLoading(); })); juce::Thread::sleep (30); CHECK (p.name (4) == "c.wav");      // the last one asked for wins
-    // eight files at once find their own places
-    juce::Array<File> heap; for (auto* n : { "Kick 808.wav", "SD tight.wav", "Closed Hat.wav", "OH long.wav", "Low Tom.wav", "Hi Tom.wav", "Zap FX.wav", "Clap room.wav" }) heap.add (wav (n, 300));
+    // ten files at once find their own places
+    juce::Array<File> heap; for (auto* n : { "Kick 808.wav", "SD tight.wav", "Closed Hat.wav", "OH long.wav", "Low Tom.wav", "Hi Tom.wav", "Zap FX.wav", "Clap room.wav", "Ride 20in.wav", "Crash big.wav" }) heap.add (wav (n, 300));
     on ([&] { p->loadHeap (heap); }); CHECK (until ([&] { const auto t = p->takes (0); return t != nullptr && t->list[0]->name == "Kick 808.wav"; }));
-    for (int i = 0; i < kArms; ++i) { CHECK (p.count (i) == 1); CHECK (p.name (i) == heap[i].getFileName()); }
+    for (int i = 0; i < kDrums; ++i) { CHECK (p.count (i) == 1); CHECK (p.name (i) == heap[i].getFileName()); }
 }
 static void projects()
 {
@@ -136,18 +136,18 @@ static void mixing()
 }
 static void outputs()
 {
-    Plug p; CHECK (p->getBusCount (false) == 9);
-    on ([&] { p->releaseResources(); auto l = p->getBusesLayout(); for (int i = 1; i <= 8; ++i) l.outputBuses.set (i, juce::AudioChannelSet::stereo()); CHECK (p->setBusesLayout (l)); p->prepareToPlay (48000, 256); p->set (1, "out", 1); });
-    CHECK (p->getTotalNumOutputChannels() == 18);
+    Plug p; CHECK (p->getBusCount (false) == 11);
+    on ([&] { p->releaseResources(); auto l = p->getBusesLayout(); for (int i = 1; i <= kDrums; ++i) l.outputBuses.set (i, juce::AudioChannelSet::stereo()); CHECK (p->setBusesLayout (l)); p->prepareToPlay (48000, 256); p->set (1, "out", 1); });
+    CHECK (p->getTotalNumOutputChannels() == 22);
     auto b = p.play ({ 38 }); CHECK (b.getMagnitude (0, 0, 9600) < 0.001f); CHECK (b.getMagnitude (4, 0, 9600) > 0.05f); b = p.play ({ 36 }); CHECK (b.getMagnitude (0, 0, 9600) > 0.05f); CHECK (b.getMagnitude (2, 0, 9600) < 0.001f);
     on ([&] { p->set (0, "solo", 1); p->set (1, "out", 0); }); CHECK (p.play ({ 38 }).getMagnitude (0, 0, 9600) < 0.001f); on ([&] { p->set (0, "solo", 0); p->set (1, "mute", 1); }); CHECK (p.play ({ 38 }).getMagnitude (0, 0, 9600) < 0.001f);
 }
 static void shuffling()
 {
     const auto dig = room.getChildFile ("crate");
-    for (int i = 0; i < 6; ++i) for (auto* n : { "kicks/kick", "snares/snare", "hats/closed hat", "hats/open hat", "toms/tom", "fx/zap", "claps/clap" }) wav ("crate/" + String (n) + " " + String (i) + ".wav", 100 + 50 * i, 0.05);
+    for (int i = 0; i < 6; ++i) for (auto* n : { "kicks/kick", "snares/snare", "hats/closed hat", "hats/open hat", "toms/tom", "fx/zap", "claps/clap", "cymbals/ride", "cymbals/crash" }) wav ("crate/" + String (n) + " " + String (i) + ".wav", 100 + 50 * i, 0.05);
     Plug p; on ([&] { p->set (7, "lock", 1); p->loadHeap ({ dig }); }); const auto clap = p.name (7);
-    CHECK (until ([&] { return p->kitName() == "Lucky dip"; })); CHECK (p.name (0).startsWith ("kick")); CHECK (p.name (1).startsWith ("snare")); CHECK (p.name (2).startsWith ("closed hat")); CHECK (p.name (3).startsWith ("open hat")); CHECK (p.name (4).startsWith ("tom")); CHECK (p.name (6).startsWith ("zap")); CHECK (p.name (7) == clap);
+    CHECK (until ([&] { return p->kitName() == "Lucky dip"; })); CHECK (p.name (0).startsWith ("kick")); CHECK (p.name (1).startsWith ("snare")); CHECK (p.name (2).startsWith ("closed hat")); CHECK (p.name (3).startsWith ("open hat")); CHECK (p.name (4).startsWith ("tom")); CHECK (p.name (6).startsWith ("zap")); CHECK (p.name (7) == clap); CHECK (p.name (kRideDrum).startsWith ("ride")); CHECK (p.name (kCrashDrum).startsWith ("crash"));
     juce::StringArray kicks; for (int i = 0; i < 12; ++i) { const int s = p->soundsChanged; on ([&] { p->shuffle (0); }); CHECK (until ([&] { return p->soundsChanged != s; })); kicks.addIfNotAlreadyThere (p.name (0)); CHECK (p.name (0).startsWith ("kick")); } CHECK (kicks.size() > 2);
     const auto snare = p.name (1); on ([&] { p->shuffle(); }); CHECK (until ([&] { return ! p->isLoading() && p->news().contains ("UNDO"); })); on ([&] { p->goBack(); }); CHECK (p.name (1) == snare); CHECK (p.name (7) == clap);
     CHECK (Places::crate().loadFileAsString() == dig.getFullPathName());
@@ -161,29 +161,29 @@ static void gridTheory()
 {
     Plug p; on ([&] { CHECK (p->tellGridTheory().wasOk()); }); const auto s = Places::gridTheory().getChildFile ("Octo Punch.txt").loadFileAsString();
     for (auto* l : { "name = Octo Punch", "drum 36 = Kick", "drum 51 = Ride", "drum 49 = Crash", "cc 20 = Punch" }) CHECK (s.contains (l));
-    on ([&] { p->set (0, "note", 1); p->gridTheoryNotes(); for (int i = 0; i < kArms; ++i) NEAR (p->value (i, "note"), arms()[(size_t) i].note, 0); });
+    on ([&] { p->set (0, "note", 1); p->gridTheoryNotes(); for (int i = 0; i < kDrums; ++i) NEAR (p->value (i, "note"), arms()[(size_t) i].note, 0); });
 }
 static void window()
 {
-    Plug p; std::unique_ptr<juce::AudioProcessorEditor> e; on ([&] { e.reset (p->createEditor()); });
+    Plug p; std::unique_ptr<juce::AudioProcessorEditor> e; on ([&] { e.reset (p->createEditor()); static_cast<OctoPunchEditor*> (e.get())->board.wear (skins::underTheSea); });      // the others have a test of their own
     const auto shot = [&] (bool still = true) { on ([&] { auto* o = static_cast<OctoPunchEditor*> (e.get()); if (still) o->board.stage.tick (0.016); o->board.look_(); const auto i = o->createComponentSnapshot (o->getLocalBounds()); CHECK (i.isValid()); }); };
-    shot(); for (int i = 0; i < kArms; ++i) { on ([&] { static_cast<OctoPunchEditor*> (e.get())->board.choose (i); p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
+    shot(); for (int i = 0; i < kDrums; ++i) { on ([&] { static_cast<OctoPunchEditor*> (e.get())->board.choose (i); p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
     on ([&] { p->emptyKit(); }); shot();
     // the mixer: opened by the switch or by a project, and its controls are the same ones
-    on ([&] { auto& b = static_cast<OctoPunchEditor*> (e.get())->board; CHECK (! b.mixer.isVisible()); b.showMixer (true); CHECK (p->mixing && b.mixer.isVisible()); }); p->loadFactory (2); for (int i = 0; i < kArms; ++i) { on ([&] { p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
+    on ([&] { auto& b = static_cast<OctoPunchEditor*> (e.get())->board; CHECK (! b.mixer.isVisible()); b.showMixer (true); CHECK (p->mixing && b.mixer.isVisible()); }); p->loadFactory (2); for (int i = 0; i < kDrums; ++i) { on ([&] { p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
     on ([&] { auto& b = static_cast<OctoPunchEditor*> (e.get())->board; p->set (3, "level", -20); for (auto* c : b.mixer.strips[3]->getChildren()) if (auto* f = dynamic_cast<Fader*> (c)) { NEAR (f->getValue(), -20, 0.11); f->setValue (-6, juce::sendNotificationSync); } NEAR (p->value (3, "level"), -6, 0.11);
                 p->mixing = false; b.look_(); CHECK (! b.mixer.isVisible()); });
     // choosing another arm must not move anything
     on ([&] { p->set (0, "pitch", 5); p->set (1, "pitch", -5); auto& b = static_cast<OctoPunchEditor*> (e.get())->board; b.choose (0); b.choose (1); b.choose (0); NEAR (p->value (0, "pitch"), 5, 0.01); NEAR (p->value (1, "pitch"), -5, 0.01); });
     // and the same with the painter on its own thread, while everything it might look at is changing
-    int drawn = 0; for (int i = 0; i < 250; ++i) { on ([&] { auto& s = static_cast<OctoPunchEditor*> (e.get())->board.stage; p->engine.seen[(size_t) (i % 8)].hits++; drawn += s.advance (0.016); if (i % 9 == 0) p->loadFactory (i % 5); if (i % 11 == 0) s.soundsChanged(); }); juce::Thread::sleep (4); if (i % 25 == 0) shot (false); }
-    CHECK (drawn > 20); on ([&] { e.reset(); e.reset (p->createEditor()); static_cast<OctoPunchEditor*> (e.get())->board.stage.advance (0.016); });     // closed in the middle of a frame
+    int drawn = 0; for (int i = 0; i < 250; ++i) { on ([&] { auto& s = static_cast<OctoPunchEditor*> (e.get())->board.stage; p->engine.seen[(size_t) (i % kDrums)].hits++; drawn += s.advance (0.016); if (i % 9 == 0) p->loadFactory (i % 5); if (i % 11 == 0) s.soundsChanged(); }); juce::Thread::sleep (4); if (i % 25 == 0) shot (false); }
+    CHECK (drawn > 20); on ([&] { e.reset(); e.reset (p->createEditor()); static_cast<OctoPunchEditor*> (e.get())->board.wear (skins::underTheSea); static_cast<OctoPunchEditor*> (e.get())->board.stage.advance (0.016); });     // closed in the middle of a frame
     on ([&] { e.reset(); });
 }
 static void skinsToo()
 {
     Plug p; std::unique_ptr<juce::AudioProcessorEditor> e; const auto board = [&]() -> Board& { return static_cast<OctoPunchEditor*> (e.get())->board; };
-    on ([&] { e.reset (p->createEditor()); CHECK (board().wearing == skins::underTheSea && board().view == nullptr); });        // nobody has chosen yet
+    on ([&] { e.reset (p->createEditor()); CHECK (board().wearing == skins::fightNight && board().view != nullptr); });        // nobody has chosen yet
     const auto shot = [&] { on ([&] { board().drummer().tick (0.016); board().look_(); const auto i = e->createComponentSnapshot (e->getLocalBounds()); CHECK (i.isValid()); }); };
     const auto state = [&] { String s; on ([&] { juce::MemoryBlock m; p->getStateInformation (m); s = m.toBase64Encoding(); }); return s; };
     for (bool mixing : { false, true }) for (int skin = skins::kSkins; --skin >= 0;) { on ([&] { p->mixing = mixing; board().look_(); }); const auto sound = state(); on ([&] { board().wear (skin); board().look_(); CHECK (board().wearing == skin); }); CHECK (state() == sound); CHECK (p->mixing == mixing); }       // looks only
@@ -195,7 +195,7 @@ static void skinsToo()
         {
             on ([&] { if (board().view != nullptr) board().view->turnTo (page); }); shot();
             on ([&] { for (int size : { 840, 1680 }) { e->setSize (size, size * 5 / 7); const auto i = e->createComponentSnapshot (e->getLocalBounds()); CHECK (i.isValid()); } e->setSize (1120, 800); });
-            for (int i = 0; i < kArms; ++i) { on ([&] { p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
+            for (int i = 0; i < kDrums; ++i) { on ([&] { p->engine.tap (i, 1); }); p.play ({ 36 + i }, 512); shot(); }
             on ([&] { p->emptyKit(); }); shot(); on ([&] { p->loadFactory (page % 5); }); shot();
         }
         // nods off when nobody plays, and wakes up
@@ -214,11 +214,11 @@ static void skinsToo()
     }
     // it's remembered, and a file with nonsense in it does no harm
     for (int skin : { (int) skins::sheetRed, (int) skins::fightNight }) on ([&] { skins::save (skin); e.reset(); e.reset (p->createEditor()); CHECK (board().wearing == skin); });
-    on ([&] { Places::skin().replaceWithText ("Plaid"); CHECK (skins::load() == skins::underTheSea); });
+    on ([&] { Places::skin().replaceWithText ("Plaid"); CHECK (skins::load() == skins::fightNight); });
     // the painter on its own thread, with the kit, the page and the skin changing under it
     int drawn = 0; for (int i = 0; i < 300; ++i)
     {
-        on ([&] { p->engine.seen[(size_t) (i % 8)].hits++; drawn += board().drummer().advance (0.016); if (i % 9 == 0) p->loadFactory (i % 5); if (i % 13 == 0 && board().view != nullptr) board().view->turnTo (i / 13 % 3); if (i % 40 == 39) board().wear (i / 40 % skins::kSkins); board().look_(); });
+        on ([&] { p->engine.seen[(size_t) (i % kDrums)].hits++; drawn += board().drummer().advance (0.016); if (i % 9 == 0) p->loadFactory (i % 5); if (i % 13 == 0 && board().view != nullptr) board().view->turnTo (i / 13 % 3); if (i % 40 == 39) board().wear (i / 40 % skins::kSkins); board().look_(); });
         juce::Thread::sleep (4);
     }
     CHECK (drawn > 20);
@@ -302,7 +302,7 @@ static File zipOf (const String& name, const String& entry, const String& json, 
 static juce::var manifestOf (const File& kit) { juce::ZipFile z (kit); const std::unique_ptr<juce::InputStream> in (z.createStreamForEntry (z.getIndexOfFileName ("manifest.json"))); return in == nullptr ? juce::var() : juce::JSON::parse (in->readEntireStreamAsString()); }
 static juce::var instrument (const juce::var& m, const String& role) { if (auto* l = m["kit"]["instruments"].getArray()) for (auto& i : *l) if (i["role"].toString() == role) return i; return {}; }
 
-// Ten drums, eight arms, and things in it that only The Breakery and DOWNBEAT understand. All of it has to come back out.
+// A drum too many, and things in it that only The Breakery and DOWNBEAT understand. All of it has to come back out.
 static void strangers()
 {
     std::vector<std::pair<String, File>> files; String list; int n = 0;
@@ -317,11 +317,11 @@ static void strangers()
     const auto f = zipOf ("strangers.kit.zip", "manifest.json", "{\"format\":\"slopfactory-kit\",\"version\":1,\"kit\":{\"name\":\"Strangers\",\"description\":\"From afar\",\"ext\":{\"downbeat\":{\"swing\":12}},\"instruments\":[" + ins + "]},\"samples\":[" + list + "]}", files);
 
     Plug p; on ([&] { p->loadKitFile (f); }); CHECK (until ([&] { return p->kitName() == "Strangers"; }));
-    for (int i = 0; i < kArms; ++i) CHECK (p.count (i) > 0);
-    CHECK (p.count (0) == 2); CHECK (p.count (1) == 1); CHECK (p.name (1) == "s2.wav"); CHECK (p.name (2, 0) == "soft.wav"); CHECK (p.name (2, 1) == "loud.wav");
+    for (int i = 0; i < kDrums; ++i) CHECK ((p.count (i) > 0) == (i != kCrashDrum));        // there is no crash, and a cow bell isn't one
+    CHECK (p.name (kRideDrum) == "ride.wav"); CHECK (p.count (0) == 2); CHECK (p.count (1) == 1); CHECK (p.name (1) == "s2.wav"); CHECK (p.name (2, 0) == "soft.wav"); CHECK (p.name (2, 1) == "loud.wav");
     on ([&] { NEAR (p->value (2, "pick"), 2, 0); CHECK (p->value (2, "choke") > 0); NEAR (p->value (2, "choke"), p->value (3, "choke"), 0); CHECK (p->news().contains ("spare")); });
     const auto names = [&] { juce::StringArray a; on ([&] { for (auto& x : p->baggage()->spares) for (auto* s : x.takes->list) a.add (s->name); }); a.sort (false); return a.joinIntoString (" "); };
-    CHECK (names() == "moo.wav ride.wav s1.wav s3.wav");
+    CHECK (names() == "moo.wav s1.wav s3.wav");
     on ([&] { bool bell = false; for (auto& x : p->baggage()->spares) bell |= x.name() == "COW BELL"; CHECK (bell); CHECK (p->baggage()->description == "From afar"); });
 
     // saved again, nothing of theirs has gone
@@ -330,9 +330,18 @@ static void strangers()
     const auto kick = instrument (m, "kick"); CHECK (kick["label"].toString() == "BOOM"); CHECK (kick["selection"].toString() == "weighted"); CHECK ((int) kick["ext"]["downbeat"]["step"] == 7); CHECK ((int) kick["samples"][0]["weight"] == 3);
     NEAR ((double) instrument (m, "ride")["ext"]["the-breakery"]["pan"], 0.25, 1e-6); CHECK (instrument (m, "x:cow-bell").isObject());
     // and opened again it is the same kit, with the same ones to one side
-    on ([&] { p->emptyKit(); }); CHECK (names().isEmpty()); on ([&] { p->loadKitFile (again); }); CHECK (until ([&] { return p->kitName() == "Strangers Too"; })); CHECK (names() == "moo.wav ride.wav s1.wav s3.wav"); CHECK (p.count (0) == 2);
+    on ([&] { p->emptyKit(); }); CHECK (names().isEmpty()); on ([&] { p->loadKitFile (again); }); CHECK (until ([&] { return p->kitName() == "Strangers Too"; })); CHECK (names() == "moo.wav s1.wav s3.wav"); CHECK (p.count (0) == 2);
     // a project remembers them as well
-    juce::MemoryBlock saved; on ([&] { p->getStateInformation (saved); p->emptyKit(); p->setStateInformation (saved.getData(), (int) saved.getSize()); }); CHECK (names() == "moo.wav ride.wav s1.wav s3.wav");
+    juce::MemoryBlock saved; on ([&] { p->getStateInformation (saved); p->emptyKit(); p->setStateInformation (saved.getData(), (int) saved.getSize()); }); CHECK (names() == "moo.wav s1.wav s3.wav");
+    // one of ours from when there were eight drums, with the ride and the crash to one side: now they are played. In a project they stay where they were
+    {
+        auto old = manifestOf (again); auto* mine = old["kit"]["ext"]["octo-punch"].getDynamicObject(); CHECK (mine != nullptr); if (mine != nullptr) mine->setProperty ("version", 1);
+        for (auto* q : { instrument (old, "ride")["ext"]["octo-punch"].getDynamicObject() }) if (q != nullptr) { q->removeProperty ("arm"); q->setProperty ("spare", true); }
+        old["kit"].getDynamicObject()->setProperty ("name", "Eight"); juce::ZipFile z (again); std::vector<std::pair<String, File>> own; for (int i = 0; i < z.getNumEntries(); ++i) if (const auto name = z.getEntry (i)->filename; name != "manifest.json") { z.uncompressEntry (i, room.getChildFile ("eight")); own.emplace_back (name, room.getChildFile ("eight/" + name)); }
+        const auto was = zipOf ("eight.kit.zip", "manifest.json", juce::JSON::toString (old), own);
+        Plug q; on ([&] { q->loadKitFile (was); }); CHECK (until ([&] { return q->kitName() == "Eight"; })); CHECK (q.name (kRideDrum) == "ride.wav"); CHECK (q.count (kCrashDrum) == 0);
+        juce::MemoryBlock b; CHECK (was.loadFileAsData (b)); String why; const auto k = KitFile::read (b.getData(), b.getSize(), true, why); CHECK (k != nullptr); if (k != nullptr) CHECK (k->slots[kRideDrum].takes == nullptr);
+    }
     // one that has been spoiled is refused, and changes nothing
     files[3].second.appendText ("x"); const auto bad = zipOf ("bad.kit.zip", "manifest.json", juce::JSON::toString (manifestOf (f)), files); on ([&] { p->loadKitFile (bad); }); CHECK (until ([&] { return p->news().contains ("damaged"); })); CHECK (p.count (0) == 2);
 }
@@ -344,7 +353,7 @@ static void oldBreakery()
     const auto doc = "{\"format\":\"breakery-kit\",\"version\":1,\"name\":\"Old Loaf\",\"items\":[{\"id\":\"1\",\"name\":\"kick.wav\",\"cat\":\"kick\",\"audio\":" + id (a) + "},{\"id\":\"2\",\"name\":\"ride.wav\",\"cat\":\"ride\",\"audio\":" + id (b) + "},{\"id\":\"3\",\"name\":\"kick b.wav\",\"cat\":\"kick\",\"audio\":" + id (c) + "}],\"settings\":{\"kick\":{\"mode\":\"roundrobin\"}}}";
     const auto f = zipOf ("Old Loaf.breakery-kit", "manifest.json", manifest, { { "samples/a.wav", a }, { "samples/b.wav", b }, { "samples/c.wav", c } }, "kit.json", doc);
     Plug p; on ([&] { p->loadKitFile (f); }); CHECK (until ([&] { return p->kitName() == "Old Loaf"; })); CHECK (p.count (0) == 2); CHECK (p.name (0, 1) == "kick b.wav"); on ([&] { NEAR (p->value (0, "pick"), 0, 0); });
-    bool ride = false; for (int i = 1; i < kArms; ++i) ride |= p.name (i) == "ride.wav"; CHECK (ride);
+    bool ride = false; for (int i = 1; i < kDrums; ++i) ride |= p.name (i) == "ride.wav"; CHECK (ride);
 }
 // Moving sounds about, a step at a time, and back.
 static void building()
@@ -369,7 +378,7 @@ static void builderWindow()
     on ([&] { e.reset (p->createEditor()); p->emptyKit(); CHECK (! board().builder.isVisible()); });
     const auto dig = room.getChildFile ("dig"); for (auto* n : { "kick one.wav", "kick two.wav", "snare.wav" }) wav ("dig/" + String (n), 250, 0.05); on ([&] { p->openCrate (dig); board().build (true); }); CHECK (until ([&] { board().look_(); return board().builder.shownCount() == 3; }));
     on ([&] { auto& b = board().builder; b.search.setText ("ONE", true); }); CHECK (until ([&] { return board().builder.shownCount() == 1; })); on ([&] { auto& b = board().builder; CHECK (b.shownName (0) == "kick one.wav"); b.select (0); b.add (0); }); CHECK (until ([&] { return p->takes (0) != nullptr && p->takes (0)->list.size() == 1; })); CHECK (p.name (0) == "kick one.wav");
-    on ([&] { auto& b = board().builder; b.search.setText ("", false); b.browseFactory (1); CHECK (b.shownCount() >= kArms); b.select (0); b.add (0, 0); CHECK (p->takes (0)->list.size() == 2 && p->takes (0)->list[1]->name == "kick one.wav"); p->setAside (0, 0); });
+    on ([&] { auto& b = board().builder; b.search.setText ("", false); b.browseFactory (1); CHECK (b.shownCount() >= kDrums); b.select (0); b.add (0, 0); CHECK (p->takes (0)->list.size() == 2 && p->takes (0)->list[1]->name == "kick one.wav"); p->setAside (0, 0); });
     for (int skin = 0; skin < skins::kSkins; ++skin) on ([&]
     {
         board().wear (skin); board().look_(); CHECK (board().builder.isVisible()); CHECK (board().builder.isParentOf (board().getComponentAt (560, 600)));      // still on top
@@ -396,13 +405,17 @@ static void launchpads()
     // PADS: KICK at the bottom left, harder to the right, and it is chosen
     const auto hits = [&] (int arm) { return p->engine.seen[(size_t) arm].hits.load(); }; const auto before = hits (0); p.play ({}, 256);
     pad (11, true); const float soft = listen(); CHECK (soft > 0.005f); CHECK (hits (0) == before + 1); pad (11, false); on ([&] { p->reset(); }); pad (14, true); const float loud = listen(); CHECK (loud > soft * 1.2f); pad (14, false);
-    pad (15, true); listen(); frame(); CHECK (hits (1) > 0); CHECK (p->chosen == 1); pad (15, false); pad (88, true); listen(); frame(); CHECK (hits (7) > 0); CHECK (p->chosen == 7); pad (88, false);
+    pad (15, true); listen(); frame(); CHECK (hits (1) > 0); CHECK (p->chosen == 1); pad (15, false); pad (88, true); listen(); frame(); CHECK (hits (9) > 0); CHECK (p->chosen == 9); pad (88, false); pad (81, true); listen(); frame(); CHECK (p->chosen == 8); pad (81, false); pad (78, true); listen(); frame(); CHECK (hits (7) > 0); CHECK (p->chosen == 7); pad (78, false);
     // a sound that lasts as long as it's held lasts as long as the pad is held
     const auto l = wav ("long.wav", 200, 3); on ([&] { p->load (0, { l }, false); }); CHECK (until ([&] { return p.count (0) == 1 && p.name (0) == "long.wav"; })); on ([&] { p->reset(); p->set (0, "play", 1); }); pad (13, true); CHECK (listen (24000) > 0.05f); CHECK (listen (4096) > 0.05f); pad (13, false); listen (9600); CHECK (listen (4096) < 0.001f);
 
     // TAKES: a row for each arm from the top, a pad for each variation, and none where there are none
     button (97, true); button (97, false); frame(); on ([&] { CHECK (hub.surface.getView() == PadSurface::viewTakes); p->loadFactory (0); }); frame();
-    int many = -1; for (int i = 0; i < kArms; ++i) if (p.count (i) == 3) many = i; CHECK (many >= 0); if (many >= 0) { const int row = (8 - many) * 10; const auto was = hits (many); pad (row + 3, true); listen(); CHECK (hits (many) == was + 1); CHECK (p->engine.seen[(size_t) many].take == 2); pad (row + 3, false); pad (row + 8, true); listen(); CHECK (hits (many) == was + 1); pad (row + 8, false); }
+    int many = -1; for (int i = 0; i < kDrums; ++i) if (p.count (i) == 3) many = i; CHECK (many >= 0); if (many >= 0) { const int row = (8 - many) * 10; const auto was = hits (many); pad (row + 3, true); listen(); CHECK (hits (many) == was + 1); CHECK (p->engine.seen[(size_t) many].take == 2); pad (row + 3, false); pad (row + 8, true); listen(); CHECK (hits (many) == was + 1); pad (row + 8, false); }
+    // and the same button again turns to the last two; so does choosing one of them
+    on ([&] { CHECK (hub.surface.getFirst() == 0); }); button (97, true); frame(); on ([&] { CHECK (hub.surface.getFirst() == 2); }); { const auto was = hits (kCrashDrum); pad (11, true); listen(); frame(); CHECK (hits (kCrashDrum) == was + 1); CHECK (p->chosen == kCrashDrum); pad (11, false); }
+    button (94, true); frame(); on ([&] { CHECK (p->chosen == 0 && hub.surface.getFirst() == 0); }); button (93, true); frame(); on ([&] { CHECK (p->chosen == kCrashDrum && hub.surface.getFirst() == 2); });
+    button (95, true); frame(); on ([&] { p->set (kRideDrum, "echo", 20); }); pad (47, true); frame(); on ([&] { NEAR (p->value (kRideDrum, "echo"), 100, 0.1); }); button (95, true); frame(); pad (47, false); frame(); on ([&] { NEAR (p->value (kRideDrum, "echo"), 20, 0.1); CHECK (hub.surface.getFirst() == 0); });      // turned while it was held
     // LEVEL
     button (98, true); frame(); pad (73, true); frame(); on ([&] { NEAR (p->value (2, "level"), 0, 0.1); }); pad (13, true); frame(); on ([&] { NEAR (p->value (2, "level"), -48, 0.1); });
     // MIX: mute is a switch, a throw goes back where it was, even if the view has changed in the meantime

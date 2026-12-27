@@ -26,7 +26,8 @@ void Knob::tint (juce::Colour c) { slider.getProperties().set ("tint", (juce::in
 void Knob::resized() { slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, getWidth(), 19); slider.setBounds (getLocalBounds().withTrimmedTop (17)); }
 void Knob::paint (juce::Graphics& g)
 {
-    smallCaps (g, *this, label, getLocalBounds().removeFromTop (17), juce::Justification::centred);
+    if (getWidth() < 45) { g.setColour (look::paintOf (*this).label); g.setFont (look::wordsOf (*this, 12, true)); g.drawFittedText (label, getLocalBounds().removeFromTop (17).reduced (3, 0), juce::Justification::centred, 1, 0.7f); }
+    else smallCaps (g, *this, label, getLocalBounds().removeFromTop (17), juce::Justification::centred);
     if (ghost >= 0)
     {
         const auto a = slider.getBounds().withTrimmedBottom (19).toFloat(); const float r = juce::jmin (a.getWidth(), a.getHeight()) * 0.5f + 1, at = juce::MathConstants<float>::pi * (1.22f + 1.56f * ghost);
@@ -51,7 +52,7 @@ void MenuBox::showPopup()
 NotePicker::NotePicker (OctoPunchProcessor& p, bool second) : proc (p), also (second)
 {
     addAndMakeVisible (box); box.setTitle (also ? "Second note" : "Note");
-    box.setTooltip (also ? "A second note that plays this arm too. The open hat takes Grid Theory's ride, and FX its crash." : "The MIDI note that plays this arm.");
+    box.setTooltip (also ? "A second note that plays this drum too. OPEN fills in for RIDE and FX for CRASH, but only while those are empty." : "The MIDI note that plays this drum.");
     box.menu = [this]
     {
         juce::PopupMenu m; const int now = juce::roundToInt (proc.value (id())), arm = proc.chosen; const auto& a = octo::arms()[(size_t) arm]; const int home = also ? a.also : a.note;
@@ -141,15 +142,15 @@ void Switch::paintButton (juce::Graphics& g, bool over, bool down)
 Card::Card (OctoPunchProcessor& p, int a) : proc (p), arm (a), levelAttachment (param (p, OctoPunchProcessor::armId (a, "level")), level)
 {
     setTitle (octo::arms()[(size_t) a].name);
-    for (auto [s, id, tip] : { std::tuple { &mute, "mute", "Mute" }, { &solo, "solo", "Solo" }, { &lock, "lock", "Keep this arm as it is when SHUFFLE or another kit comes along" } })
+    for (auto [s, id, tip] : { std::tuple { &mute, "mute", "Mute" }, { &solo, "solo", "Solo" }, { &lock, "lock", "Keep this drum as it is when SHUFFLE or another kit comes along" } })
     { addAndMakeVisible (s); s->attach (param (p, OctoPunchProcessor::armId (a, id))); s->setTooltip (tip); }
     addAndMakeVisible (level); level.setTitle ("Level"); level.setColour (juce::Slider::trackColourId, octo::armColour (a)); level.setColour (juce::Slider::backgroundColourId, ink); level.setColour (juce::Slider::thumbColourId, coral);
     level.setPopupDisplayEnabled (true, true, nullptr); level.setDoubleClickReturnValue (true, 0); level.setSliderSnapsToMousePosition (false);
 }
 void Card::resized()
 {
-    auto r = getLocalBounds().reduced (8, 7); auto b = r.removeFromBottom (23);
-    for (auto* s : { &mute, &solo, &lock }) { s->setBounds (b.removeFromLeft (23)); b.removeFromLeft (3); }
+    auto r = getLocalBounds().reduced (6, 7); auto b = r.removeFromBottom (23);
+    for (auto* s : { &mute, &solo, &lock }) { s->setBounds (b.removeFromLeft (20)); b.removeFromLeft (1); }
     level.setBounds (b.withTrimmedRight (-4));
 }
 void Card::look_()
@@ -334,7 +335,7 @@ Board::Board (OctoPunchProcessor& p) : proc (p), stage (p), mixer (p), wave (p),
 {
     setWantsKeyboardFocus (true); setTitle ("Octo Punch");
     addAndMakeVisible (stage); stage.onChoose = [this] (int i) { choose (i); };
-    for (int i = 0; i < octo::kArms; ++i)
+    for (int i = 0; i < octo::kDrums; ++i)
     {
         auto* c = cards.add (new Card (p, i)); addAndMakeVisible (c); c->onChoose = [this] (int a) { choose (a); };
         c->onMenu = [this] (int a) { show (armMenu (a), *cards[a]); };
@@ -401,7 +402,7 @@ void Board::resized()
 {
     mixer.setBounds (0, kCards, Mixer::W, Mixer::H); skin.setBounds (772, 90, 72, 32); soundTab.setBounds (856, 90, 82, 32); mixerTab.setBounds (940, 90, 82, 32); buildTab.setBounds (1024, 90, 84, 32); builder.setBounds (getLocalBounds());
     stage.setBounds (0, 0, W, Stage::H); asker.setBounds (getLocalBounds());
-    for (int i = 0; i < octo::kArms; ++i) cards[i]->setBounds (i * 140, kCards, 140, kPanel - kCards - 6);
+    for (int i = 0; i < octo::kDrums; ++i) cards[i]->setBounds (i * 112, kCards, 112, kPanel - kCards - 6);
     prev.setBounds (736, 14, 32, 32); kit.setBounds (772, 14, 224, 32); next.setBounds (1000, 14, 32, 32); save.setBounds (1036, 14, 72, 32);
     folder.setBounds (772, 52, 122, 32); shuffle.setBounds (898, 52, 72, 32); match.setBounds (973, 52, 60, 32); undo.setBounds (1036, 52, 72, 32);
 
@@ -471,7 +472,7 @@ void Board::frame()        // whenever the screen is about to be drawn; never wh
 bool Board::keyPressed (const juce::KeyPress& k)
 {
     const auto c = k.getTextCharacter();
-    if (c >= '1' && c <= '8') { proc.engine.tap (c - '1', 0.9f); return true; }
+    if (c >= '0' && c <= '9') { proc.engine.tap ((c - '0' + 9) % 10, 0.9f); return true; }      // 0 comes after 9, as on the keyboard
     if (k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0)) return proc.goBack();
     return false;
 }
@@ -509,8 +510,8 @@ juce::PopupMenu Board::kitMenu()
     m.addItem ("Use Grid Theory's notes", [this] { proc.gridTheoryNotes(); proc.say ("Listening to Grid Theory's drum lanes."); });
     m.addItem ("Add Octo Punch to Grid Theory's instruments", [this] { const auto r = proc.tellGridTheory(); proc.say (r.wasOk() ? String ("Done. Pick Octo Punch as an Act's instrument.") : r.getErrorMessage()); });
     m.addSeparator();
-    bool all = true; for (int i = 0; i < octo::kArms; ++i) all = all && proc.value (i, "out") > 0.5f;
-    m.addItem ("Every arm to its own output", true, all, [this, all] { for (int i = 0; i < octo::kArms; ++i) proc.set (i, "out", all ? 0.0f : 1.0f); proc.say (all ? "Everyone's back in the main mix." : "Eight outputs. Your DAW has to switch them on too."); });
+    bool all = true; for (int i = 0; i < octo::kDrums; ++i) all = all && proc.value (i, "out") > 0.5f;
+    m.addItem ("Every drum to its own output", true, all, [this, all] { for (int i = 0; i < octo::kDrums; ++i) proc.set (i, "out", all ? 0.0f : 1.0f); proc.say (all ? "Everyone's back in the main mix." : "Ten outputs. Your DAW has to switch them on too."); });
     return m;
 }
 void Board::turnKit (int by)

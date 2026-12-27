@@ -30,15 +30,17 @@ PadSurface::Button PadSurface::buttonAt (Model m, int id)
     }
 }
 
-// PADS: each arm has a block four wide and two high, KICK and SNARE nearest you. On pads that can't feel how hard they are hit,
+// PADS: each drum has a block four wide and two high, KICK and SNARE nearest you, but the top four share theirs: FX and CLAP with the
+// ride and the crash above them. On pads that can't feel how hard they are hit,
 // the further right in the block, the harder.
-PadSurface::Strike PadSurface::strike (View v, int id, bool hasVelocity, float velocity)
+int PadSurface::onPads (int row, int col) { return row == 7 ? kRideDrum + col / 4 : (row / 2) * 2 + col / 4; }
+PadSurface::Strike PadSurface::strike (View v, int id, bool hasVelocity, float velocity, int first)
 {
     if (! isGridPad (id)) return {};
     const int row = padRow (id), col = padCol (id);
     static constexpr float hard[] { 0.35f, 0.58f, 0.80f, 1.0f };
-    if (v == viewPads) return { (row / 2) * 2 + col / 4, hasVelocity ? velocity : hard[col % 4], -1 };
-    if (v == viewTakes) return { 7 - row, hasVelocity ? velocity : 0.85f, col };
+    if (v == viewPads) return { onPads (row, col), hasVelocity ? velocity : hard[col % 4], -1 };
+    if (v == viewTakes) return { 7 - row + first, hasVelocity ? velocity : 0.85f, col };
     return {};
 }
 
@@ -49,24 +51,27 @@ PadCommand PadSurface::handle (int id, bool on, const PadState& s)
     using C = PadCommand;
     if (isGridPad (id))
     {
-        const int row = padRow (id), col = padCol (id);
+        const int row = padRow (id), col = padCol (id) + first;
+        if (auto& p = pushed[(size_t) id]; ! on) { auto c = p; p = {}; if (c.what == C::hold) { c.what = C::letGo; return c; } return {}; }
         if (view == viewLevels) return on ? C { C::level, col, "level", kSteps[(size_t) row] } : C {};
         if (view == viewMix)
         {
             const int r = 7 - row; if (r == 7) return on ? C { C::choose, col } : C {};
             if (r < 4) return on ? C { C::toggle, col, kMixRows[r] } : C {};
-            return { on ? C::hold : C::letGo, col, kMixRows[r], 100 };
+            return pushed[(size_t) id] = { C::hold, col, kMixRows[r], 100 };
         }
-        const auto h = strike (view, id, false, 1); return on ? C { C::choose, h.arm } : C {};
+        const auto h = strike (view, id, false, 1, first); return on ? C { C::choose, h.arm } : C {};
     }
     const auto b = buttonAt (model, id);
     const auto push = [on] (const char* what, float to) { return C { on ? C::hold : C::letGo, -1, what, to }; };
     switch (b) { case holdInk: return push ("ink", 80); case holdDive: return push ("dive", 85); case holdSqueeze: return push ("squeeze", 85); case holdSnip: return push ("snip", 75); default: break; }
     if (! on) return {};
+    const auto go = [this] (View v) { if (view == v && v != viewPads) first = first == 0 ? kTurn : 0; view = v; };
+    const auto pick = [this] (int i) { if (i < first) first = 0; else if (i >= first + 8) first = kTurn; return C { C::choose, i }; };       // and turn to it
     switch (b)
     {
-        case toPads: view = viewPads; break; case toTakes: view = viewTakes; break; case toLevels: view = viewLevels; break; case toMix: view = viewMix; break;
-        case left: return { C::choose, (s.chosen + kArms - 1) % kArms }; case right: return { C::choose, (s.chosen + 1) % kArms };
+        case toPads: go (viewPads); break; case toTakes: go (viewTakes); break; case toLevels: go (viewLevels); break; case toMix: go (viewMix); break;
+        case left: return pick ((s.chosen + kDrums - 1) % kDrums); case right: return pick ((s.chosen + 1) % kDrums);
         case up: return { C::kit, -1, nullptr, -1 }; case down: return { C::kit, -1, nullptr, 1 };
         case doShuffle: return { C::shuffle }; case doAnother: return { C::another, s.chosen }; case doUndo: return { C::undo }; case doStop: return { C::stop };
         default: break;
@@ -84,26 +89,26 @@ Frame PadSurface::render (const PadState& s) const
         Rgb c {};
         if (view == viewPads)
         {
-            const int i = (row / 2) * 2 + col / 4; const auto& a = s.arm[(size_t) i]; static constexpr float shade[] { 0.16f, 0.30f, 0.52f, 0.85f };
+            const int i = onPads (row, col); const auto& a = s.arm[(size_t) i]; static constexpr float shade[] { 0.16f, 0.30f, 0.52f, 0.85f };
             if (a.takes == 0) c = { 3, 3, 3 };
             else c = mix (of (i, a.mute ? 0.07f : shade[col % 4]), white, a.mute ? 0.0f : 0.75f * lively (a.loud));
         }
         else if (view == viewTakes)
         {
-            const int i = 7 - row; const auto& a = s.arm[(size_t) i];
+            const int i = 7 - row + first; const auto& a = s.arm[(size_t) i];
             if (col < a.takes) c = mix (of (i, a.mute ? 0.07f : 0.45f), white, col == a.last ? 0.9f * lively (a.loud) : 0.0f);
         }
         else if (view == viewLevels)
         {
-            const auto& a = s.arm[(size_t) col]; const float at = kSteps[(size_t) row]; int top = 0; for (int k = 0; k < 8; ++k) if (a.level >= kSteps[(size_t) k] - 0.4f) top = k;
+            const int who = col + first; const auto& a = s.arm[(size_t) who]; const float at = kSteps[(size_t) row]; int top = 0; for (int k = 0; k < 8; ++k) if (a.level >= kSteps[(size_t) k] - 0.4f) top = k;
             const float db = juce::Decibels::gainToDecibels (a.loud, -60.0f);
-            if (row == top) c = a.mute ? of (col, 0.25f) : mix (of (col, 1), white, 0.25f); else if (row < top) c = of (col, a.mute ? 0.05f : db > at ? 0.8f : 0.2f);
+            if (row == top) c = a.mute ? of (who, 0.25f) : mix (of (who, 1), white, 0.25f); else if (row < top) c = of (who, a.mute ? 0.05f : db > at ? 0.8f : 0.2f);
         }
         else
         {
-            const auto& a = s.arm[(size_t) col]; const int r = 7 - row;
+            const int who = col + first; const auto& a = s.arm[(size_t) who]; const int r = 7 - row;
             const bool lit[] { a.mute, a.solo, a.lock, a.reverse }; static constexpr Rgb on[] { { 127, 0, 0 }, { 127, 95, 0 }, { 110, 60, 0 }, { 0, 60, 127 }, { 0, 90, 110 }, { 50, 20, 120 }, { 120, 30, 0 } };
-            if (r == 7) c = mix (of (col, a.takes > 0 ? 0.5f : 0.05f), white, lively (a.loud));
+            if (r == 7) c = mix (of (who, a.takes > 0 ? 0.5f : 0.05f), white, lively (a.loud));
             else if (r < 4) c = lit[r] ? on[r] : mix ({}, on[r], 0.09f);
             else c = mix ({}, on[r], 0.22f);
         }
@@ -113,7 +118,7 @@ Frame PadSurface::render (const PadState& s) const
     {
         if (isGridPad (id) || ! idExists (model, id)) continue;
         auto& c = f[(size_t) id];
-        const auto tab = [&] (View v) { c = view == v ? white : Rgb { 14, 14, 20 }; };
+        const auto tab = [&] (View v) { c = view != v ? Rgb { 14, 14, 20 } : first > 0 && v != viewPads ? Rgb { 0, 90, 110 } : white; };
         switch (buttonAt (model, id))
         {
             case up: case down: case left: case right: c = { 30, 30, 34 }; break;
@@ -219,8 +224,8 @@ void LaunchpadHub::receive (const juce::MidiMessage& m)
     const bool on = note ? m.isNoteOn() : m.getControllerValue() > 0;
     if (note && isGridPad (id))
     {
-        auto h = PadSurface::strike ((PadSurface::View) view.load(), id, padsSendVelocity (from), m.getFloatVelocity());
-        if (view.load() == PadSurface::viewMix && padRow (id) == 0) h = { padCol (id), padsSendVelocity (from) ? m.getFloatVelocity() : 0.85f, -1 };
+        auto h = PadSurface::strike ((PadSurface::View) view.load(), id, padsSendVelocity (from), m.getFloatVelocity(), first.load());
+        if (view.load() == PadSurface::viewMix && padRow (id) == 0) h = { padCol (id) + first.load(), padsSendVelocity (from) ? m.getFloatVelocity() : 0.85f, -1 };
         if (! on) proc.engine.release (Engine::kPadKey + id);
         else if (h.arm >= 0 && h.take < counts[(size_t) h.arm].load()) proc.engine.tap (h.arm, h.velocity, h.take, Engine::kPadKey + id);
     }
@@ -230,7 +235,7 @@ void LaunchpadHub::receive (const juce::MidiMessage& m)
 PadState LaunchpadHub::gather() const
 {
     PadState s; s.chosen = proc.chosen; s.canGoBack = proc.canGoBack();
-    for (int i = 0; i < kArms; ++i)
+    for (int i = 0; i < kDrums; ++i)
     {
         auto& a = s.arm[(size_t) i]; const auto& e = proc.engine.seen[(size_t) i]; const auto t = proc.takes (i); const auto on = [&] (const char* id) { return proc.value (i, id) > 0.5f; };
         a = { t == nullptr ? 0 : t->list.size(), e.take.load(), e.loud.load(), proc.value (i, "level"), on ("mute"), on ("solo"), on ("lock"), on ("reverse") };
@@ -270,15 +275,12 @@ void LaunchpadHub::refresh()
     for (int i = 0; i < n; ++i)
     {
         if (got[(size_t) i].down) word.clear();         // any press ends it, so it is never in the way
-        // A throw that is still held when the view changes is let go of by the same pad, whatever that pad means now.
-        const int id = got[(size_t) i].id; auto c = surface.handle (id, got[(size_t) i].down, s);
-        if (! got[(size_t) i].down && isGridPad (id) && c.what == PadCommand::none) { const int r = 7 - padRow (id); if (r >= 4 && r < 7) c = { PadCommand::letGo, padCol (id), kMixRows[r], 0 }; }
-        carryOut (c);
+        carryOut (surface.handle (got[(size_t) i].id, got[(size_t) i].down, s));
     }
     if (surface.getView() != was) { word = PadSurface::viewName (surface.getView()); wordAt = now; }
     if (n > 0) s = gather();
-    for (size_t i = 0; i < kArms; ++i) counts[i] = s.arm[i].takes;
-    view = surface.getView();
+    for (size_t i = 0; i < kDrums; ++i) counts[i] = s.arm[i].takes;
+    view = surface.getView(); first = surface.getFirst();
     auto f = surface.render (s);
     if (! drawText (f, word, now - wordAt, { 127, 127, 127 })) word.clear();
     for (const auto& b : ledUpdateMessages (model, sent, f, everything)) raw (b);

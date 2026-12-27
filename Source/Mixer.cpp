@@ -49,7 +49,7 @@ Fader::Fader (OctoPunchProcessor& p, const String& id, juce::Colour c) : juce::S
 // ---------- one arm ----------
 Strip::Strip (OctoPunchProcessor& p, int a) : proc (p), arm (a),
     echo (p, idOf (a, "echo"), "ECHO", "How much goes to the echo"), cave (p, idOf (a, "cave"), "CAVE", "How much goes to the cave"), smash (p, idOf (a, "smash"), "SMASH", "How much goes to the smasher, which puts a flattened copy underneath"), pan (p, idOf (a, "pan"), "PAN", "Left or right"),
-    fader (p, idOf (a, "level"), octo::armColour (a)), through (p, idOf (a, "through"), "What this arm alone is played through")
+    fader (p, idOf (a, "level"), octo::armColour (a)), through (p, idOf (a, "through"), "What this drum alone is played through")
 {
     setTitle (octo::arms()[(size_t) a].name);
     echo.tint (effectColours[0]); cave.tint (effectColours[1]); smash.tint (effectColours[2]); pan.tint (octo::armColour (a)); meter.colour = octo::armColour (a);
@@ -58,10 +58,10 @@ Strip::Strip (OctoPunchProcessor& p, int a) : proc (p), arm (a),
 }
 void Strip::resized()
 {
-    echo.setBounds (2, 34, 47, 74); cave.setBounds (49, 34, 47, 74); smash.setBounds (2, 110, 47, 74); pan.setBounds (49, 110, 47, 74);
-    fader.setBounds (5, 190, 34, 114); meter.setBounds (40, 196, 11, 102);
-    mute.setBounds (57, 194, 35, 29); solo.setBounds (57, 226, 35, 29);
-    through.setBounds (5, 309, 88, 28);
+    echo.setBounds (1, 34, 39, 74); cave.setBounds (39, 34, 39, 74); smash.setBounds (1, 110, 39, 74); pan.setBounds (39, 110, 39, 74);
+    fader.setBounds (3, 190, 28, 114); meter.setBounds (32, 196, 9, 102);
+    mute.setBounds (44, 194, 31, 29); solo.setBounds (44, 226, 31, 29);
+    through.setBounds (4, 309, 71, 28);
 }
 void Strip::look_()
 {
@@ -78,8 +78,8 @@ void Strip::paint (juce::Graphics& g)
     const juce::Rectangle<float> top (r.getX() + 4, r.getY() + 4, r.getWidth() - 8, 24);
     g.setColour (col.interpolatedWith (juce::Colours::white, 0.35f * glow)); g.fillRoundedRectangle (top, 4); g.setColour (ink); g.drawRoundedRectangle (top, 4, 1.5f);
     g.setColour (col.getPerceivedBrightness() > 0.60f ? ink : juce::Colours::white); g.setFont (font (16, true)); g.drawText (dropping ? String ("drop it!") : String (octo::arms()[(size_t) arm].name), top, juce::Justification::centred);
-    g.setColour (cream); g.setFont (font (16, true)); g.drawText (db, 52, 262, 45, 20, juce::Justification::centred, false);
-    g.setFont (font (13)); if (db != "Off") g.drawText ("dB", 52, 280, 45, 16, juce::Justification::centred, false);
+    g.setColour (cream); g.setFont (font (15, true)); g.drawText (db, 41, 262, 37, 20, juce::Justification::centred, false);
+    g.setFont (font (13)); if (db != "Off") g.drawText ("dB", 41, 280, 37, 16, juce::Justification::centred, false);
 }
 void Strip::mouseDown (const juce::MouseEvent& e)
 {
@@ -101,7 +101,7 @@ Mixer::Mixer (OctoPunchProcessor& p) : proc (p),
     amount (p, "amount", "AMOUNT", "How much of it"), through (p, "through", "What the whole kit is played through"), fader (p, "level", cream)
 {
     setTitle ("Mixer"); setOpaque (true);
-    for (int i = 0; i < octo::kArms; ++i) addAndMakeVisible (strips.add (new Strip (p, i)));
+    for (int i = 0; i < octo::kDrums; ++i) addAndMakeVisible (strips.add (new Strip (p, i)));
     int e = 0; for (const auto& row : { std::array<Knob*, 3> { &repeats, &echoLevel, nullptr }, { &caveSize, &caveTone, &caveLevel }, { &pump, &grit, &smashLevel } }) { for (auto* k : row) if (k != nullptr) k->tint (effectColours[(size_t) e]); ++e; }
     limit.attach (*p.apvts.getParameter ("limit")); limit.setTooltip ("Rounds off peaks so the kit can't clip"); left.colour = right.colour = mustard;
     fader.setTooltip ("Master volume. Double-click for 0 dB.");
@@ -109,7 +109,7 @@ Mixer::Mixer (OctoPunchProcessor& p) : proc (p),
 }
 void Mixer::resized()
 {
-    for (int i = 0; i < octo::kArms; ++i) strips[i]->setBounds (3 + i * 100, 4, 98, H - 8);
+    for (int i = 0; i < octo::kDrums; ++i) strips[i]->setBounds (3 + i * 80, 4, 79, H - 8);
     const auto cell = [] (int row, int col) { return juce::Rectangle<int> (888 + col * 74, 5 + row * 76, 74, 74); };
     time.setBounds (cell (0, 0).withTrimmedTop (12).withHeight (45).reduced (2, 0)); repeats.setBounds (cell (0, 1)); echoLevel.setBounds (cell (0, 2));
     caveSize.setBounds (cell (1, 0)); caveTone.setBounds (cell (1, 1)); caveLevel.setBounds (cell (1, 2)); pump.setBounds (cell (2, 0)); grit.setBounds (cell (2, 1)); smashLevel.setBounds (cell (2, 2));

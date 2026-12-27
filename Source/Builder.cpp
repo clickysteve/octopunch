@@ -3,7 +3,7 @@
 using namespace look; using juce::String;
 
 static String bare (const String& n) { const auto e = n.fromLastOccurrenceOf (".", false, false); return n.contains (".") && e.length() <= 4 ? n.upToLastOccurrenceOf (".", false, false) : n; }
-static constexpr int kLeft = 436, kTop = 104, kRow = 64, kTile = 66;
+static constexpr int kLeft = 436, kTop = 96, kRow = 53, kTile = 66;
 
 juce::var Builder::pack (Load l) { return juce::Array<juce::var> { "octo-punch", (int) l.from, l.a, l.b }; }
 bool Builder::unpack (const juce::var& v, Load& l)
@@ -21,10 +21,10 @@ Builder::Builder (Board& x) : board (x), proc (x.proc)
     search.onTextChange = [this] { filter(); }; search.onReturnKey = [this] { if (! shown.empty()) { sounds.selectRow (0); sounds.grabKeyboardFocus(); } };
     addAndMakeVisible (from); from.setTitle ("Where from"); from.setTooltip ("Your folder of samples, or the sounds inside another kit"); from.menu = [this] { return places(); };
     addAndMakeVisible (sounds); sounds.setModel (this); sounds.setRowHeight (25); sounds.setMultipleSelectionEnabled (true);
-    for (int i = 0; i < octo::kArms; ++i) addAndMakeVisible (rows.add (new Row (*this, i))); addAndMakeVisible (aside);
+    for (int i = 0; i < octo::kDrums; ++i) addAndMakeVisible (rows.add (new Row (*this, i))); addAndMakeVisible (aside);
     const auto button = [this] (juce::TextButton& b, const char* tip, std::function<void()> f) { addAndMakeVisible (b); b.setTooltip (tip); b.onClick = std::move (f); };
-    button (fits, "Only show sounds that suit the chosen arm", [this] { filter(); }); fits.setClickingTogglesState (true);
-    button (put, "Give what's selected to the chosen arm. Return does the same.", [this] { add (proc.chosen); });
+    button (fits, "Only show sounds that suit the chosen drum", [this] { filter(); }); fits.setClickingTogglesState (true);
+    button (put, "Give what's selected to the chosen drum. Return does the same.", [this] { add (proc.chosen); });
     button (fresh, "Start again with nothing. UNDO brings it back.", [this] { proc.emptyKit(); });
     button (import, "Open a kit file, from here, The Breakery, DOWNBEAT or anything else that writes them", [this] { board.browseKit(); });
     button (keep, "Keep this kit, with its samples", [this] { save (false); });
@@ -56,9 +56,9 @@ void Builder::resized()
     const auto along = [&] (juce::Component& c, int w) { x -= w; c.setBounds (x, 14, w, 34); x -= 6; };
     along (done, 70); along (undo, 64); along (share, 80); along (keep, 62); along (import, 80); along (fresh, 56); name.setBounds (kLeft - 146, 14, x - kLeft + 146 - 4, 34); about.setBounds (kLeft - 146, 56, right - kLeft + 146, 30);
     from.setBounds (14, kTop, 256, 32); fits.setBounds (276, kTop, 146, 32); search.setBounds (14, kTop + 38, 408, 30);
-    sounds.setBounds (14, kTop + 74, 408, 540); put.setBounds (14, kTop + 620, 408, 34);
-    for (int i = 0; i < rows.size(); ++i) rows[i]->setBounds (kLeft, kTop + i * kRow, right - kLeft, kRow - 4);
-    aside.setBounds (kLeft, kTop + 8 * kRow + 18, right - kLeft, 124);
+    sounds.setBounds (14, kTop + 74, 408, 546); put.setBounds (14, kTop + 626, 408, 34);
+    for (int i = 0; i < rows.size(); ++i) rows[i]->setBounds (kLeft, kTop + i * kRow, right - kLeft, kRow - 3);
+    aside.setBounds (kLeft, kTop + octo::kDrums * kRow + 17, right - kLeft, 114);
 }
 void Builder::paint (juce::Graphics& g)
 {
@@ -67,7 +67,7 @@ void Builder::paint (juce::Graphics& g)
     g.setFont (wordsOf (*this, 15, true)); g.drawText ("ABOUT", 14, 56, 266, 30, juce::Justification::centredLeft); g.setFont (wordsOf (*this, 14, true));
     g.drawText ("SPARE: IN THE KIT, BUT NOBODY PLAYS THEM", aside.getX(), aside.getY() - 18, aside.getWidth(), 16, juce::Justification::centredLeft);
     const int n = (int) shown.size(); const auto left = source == folder && ! proc.crateFolder().isDirectory() ? String ("Choose a folder of samples to start with")
-        : source == folder && proc.crate.digging() ? String ("Digging...") : String (n) + (n == 1 ? " sound. " : " sounds. ") + "Click to hear, drag to an arm.";
+        : source == folder && proc.crate.digging() ? String ("Digging...") : String (n) + (n == 1 ? " sound. " : " sounds. ") + "Click to hear, drag to a drum.";
     g.setFont (wordsOf (*this, 15)); g.drawFittedText (left, 14, getHeight() - 36, 408, 24, juce::Justification::centredLeft, 1, 0.8f);
     if (news.isNotEmpty()) { g.setFont (wordsOf (*this, 16, true)); g.drawFittedText (news, kLeft, getHeight() - 36, getWidth() - kLeft - 14, 24, juce::Justification::centredLeft, 1, 0.7f); }
 }
@@ -97,8 +97,7 @@ void Builder::browseFactory (int i) { ++asked; auto k = octo::factoryKit (i); k.
 void Builder::fromKit (const octo::Kit& k)
 {
     source = kit; sourceName = k.name; all.clear();
-    static constexpr octo::Kind kinds[] { octo::kKick, octo::kSnare, octo::kHat, octo::kOpen, octo::kTom, octo::kTom, octo::kFx, octo::kClap };
-    for (size_t i = 0; i < octo::kArms; ++i) if (const auto t = k.slots[i].takes) for (auto* s : t->list) all.push_back ({ s->name, octo::arms()[i].name, kinds[i], {}, s });
+    for (size_t i = 0; i < octo::kDrums; ++i) if (const auto t = k.slots[i].takes) for (auto* s : t->list) all.push_back ({ s->name, octo::arms()[i].name, octo::kindFor ((int) i), {}, s });
     if (k.baggage != nullptr) for (const auto& x : k.baggage->spares) for (auto* s : x.takes->list) all.push_back ({ s->name, x.name(), octo::kindNamed (s->name), {}, s });
     filter(); look_();
 }
@@ -131,7 +130,7 @@ bool Builder::keyPressed (const juce::KeyPress& k)
 {
     const auto c = k.getTextCharacter();
     if (k == juce::KeyPress::escapeKey) { close(); return true; }
-    if (c >= '1' && c <= '8') { board.choose (c - '1'); proc.engine.tap (c - '1', 0.9f); return true; }
+    if (c >= '0' && c <= '9') { const int i = (c - '0' + 9) % 10; board.choose (i); proc.engine.tap (i, 0.9f); return true; }
     if (k == juce::KeyPress::spaceKey) { if (juce::isPositiveAndBelow (heard, (int) shown.size())) hear (shown[(size_t) heard]); return true; }
     if (k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0)) { proc.goBack(); return true; }
     return false;
@@ -199,7 +198,7 @@ void Builder::look_()
 static void drawSound (juce::Graphics& g, const juce::Component& c, juce::Rectangle<int> area, const octo::Sample& s, juce::Colour colour, bool bright, const String& tag)
 {
     const auto& p = paintOf (c); const auto r = area.toFloat().reduced (1.5f); g.setColour (bright ? p.wellLit : p.well); g.fillRoundedRectangle (r, p.round);
-    const auto wave = r.reduced (5, 0).withTrimmedTop (15).withTrimmedBottom (16); const int n = (int) s.shape.size(), columns = (int) wave.getWidth() / 2; float peak = 0.05f; for (const auto& v : s.shape) peak = juce::jmax (peak, v.getEnd(), -v.getStart());
+    const auto wave = r.reduced (5, 0).withTrimmedLeft (tag.isNotEmpty() && tag.length() < 3 ? 9.0f : 0.0f).withTrimmedTop (tag.length() < 3 ? 4.0f : 14.0f).withTrimmedBottom (15); const int n = (int) s.shape.size(), columns = (int) wave.getWidth() / 2; float peak = 0.05f; for (const auto& v : s.shape) peak = juce::jmax (peak, v.getEnd(), -v.getStart());
     g.setColour (colour.interpolatedWith (p.wellWords, bright ? 0.5f : 0.15f));
     for (int k = 0; k < columns && n > 0; ++k) { float v = 0; for (int q = k * n / columns; q < juce::jmax (k * n / columns + 1, (k + 1) * n / columns) && q < n; ++q) v = juce::jmax (v, s.shape[(size_t) q].getEnd(), -s.shape[(size_t) q].getStart()); const float h = 1 + (wave.getHeight() - 1) * v / peak; g.fillRect (wave.getX() + (float) k * 2, wave.getCentreY() - h / 2, 1.5f, h); }
     g.setColour (p.wellWords); g.setFont (wordsOf (c, 11.5f)); g.drawFittedText (s.missing() ? String ("missing") : bare (s.name), area.reduced (5, 2).removeFromBottom (14), juce::Justification::centredLeft, 1, 0.65f);
@@ -208,15 +207,15 @@ static void drawSound (juce::Graphics& g, const juce::Component& c, juce::Rectan
     g.setColour (p.edge); g.drawRoundedRectangle (r, p.round, p.line);
 }
 
-// ---------- an arm ----------
+// ---------- a drum ----------
 Builder::Row::Row (Builder& x, int a) : b (x), arm (a) { setTitle (octo::arms()[(size_t) a].name); }
-juce::Rectangle<int> Builder::Row::tile (int i) const { return { 112 + i * (kTile + 3), 3, kTile, getHeight() - 6 }; }
+juce::Rectangle<int> Builder::Row::tile (int i) const { return { 112 + i * (kTile + 3), 2, kTile, getHeight() - 4 }; }
 int Builder::Row::slotAt (juce::Point<int> p) const { for (int i = 0; i < octo::kMaxTakes; ++i) if (p.x >= tile (i).getX() - 2 && p.x < tile (i).getRight() + 1) return i; return p.x < 112 ? octo::kMaxTakes - 1 : -1; }
 void Builder::Row::paint (juce::Graphics& g)
 {
     const auto& p = paintOf (*this); const bool on = b.proc.chosen == arm; const auto col = armOf (*this, arm); const auto t = b.proc.takes (arm); const int n = t == nullptr ? 0 : t->list.size();
     const auto r = getLocalBounds().toFloat().reduced (1); g.setColour (on ? p.faceOn : p.chipMore); g.fillRoundedRectangle (r, p.round); g.setColour (p.edge); g.drawRoundedRectangle (r, p.round, on ? p.line + 1 : p.line);
-    const auto tab = juce::Rectangle<float> (6, 6, 100, 26); const auto lit_ = lit > 0 ? col.interpolatedWith (juce::Colours::white, 0.5f) : col; g.setColour (lit_); g.fillRoundedRectangle (tab, p.round); g.setColour (p.edge); g.drawRoundedRectangle (tab, p.round, p.line);
+    const auto tab = juce::Rectangle<float> (6, 5, 100, 24); const auto lit_ = lit > 0 ? col.interpolatedWith (juce::Colours::white, 0.5f) : col; g.setColour (lit_); g.fillRoundedRectangle (tab, p.round); g.setColour (p.edge); g.drawRoundedRectangle (tab, p.round, p.line);
     g.setColour (lit_.getPerceivedBrightness() > 0.55f ? ink : juce::Colours::white); g.setFont (wordsOf (*this, 17, true)); g.drawText (octo::arms()[(size_t) arm].name, tab.reduced (8, 0), juce::Justification::centredLeft);
     static constexpr const char* how[] { "IN TURN", "RANDOM", "BY VELOCITY" };
     if (n > 1) { g.setColour (on ? p.words : p.chipMoreWords); g.setFont (wordsOf (*this, 13, true)); g.drawFittedText (how[(size_t) juce::jlimit (0, 2, juce::roundToInt (b.proc.value (arm, "pick")))], picks(), juce::Justification::centredLeft, 1, 0.8f); }
@@ -232,7 +231,7 @@ String Builder::Row::getTooltip()
 {
     const auto p = getMouseXYRelative(); const auto t = b.proc.takes (arm); const int i = slotAt (p), n = t == nullptr ? 0 : t->list.size();
     if (p.x < 112) return n > 1 && picks().contains (p) ? "How it chooses between them. Click to change." : "Click to hit it";
-    if (i >= 0 && i < n) return cross (i).contains (p) ? String ("Take it out") : t->list[i]->name + ". Drag it to another arm, or along to change the order.";
+    if (i >= 0 && i < n) return cross (i).contains (p) ? String ("Take it out") : t->list[i]->name + ". Drag it to another drum, or along to change the order.";
     return "Drag a sound here";
 }
 void Builder::Row::mouseDown (const juce::MouseEvent& e)
@@ -267,7 +266,7 @@ void Builder::Row::filesDropped (const juce::StringArray& s, int x, int y)
 std::vector<Builder::Aside::Tile> Builder::Aside::tiles() const
 {
     std::vector<Tile> out; const auto bag = b.proc.baggage(); const int across = juce::jmax (1, (getWidth() - 8) / (kTile + 4)); int n = 0;
-    for (size_t i = 0; i < bag->spares.size(); ++i) for (int s = 0; s < bag->spares[i].takes->list.size(); ++s, ++n) out.push_back ({ (int) i, s, { 6 + (n % across) * (kTile + 4), 5 + (n / across) * 58 - scroll, kTile, 55 } });
+    for (size_t i = 0; i < bag->spares.size(); ++i) for (int s = 0; s < bag->spares[i].takes->list.size(); ++s, ++n) out.push_back ({ (int) i, s, { 6 + (n % across) * (kTile + 4), 5 + (n / across) * 53 - scroll, kTile, 50 } });
     return out;
 }
 const Builder::Aside::Tile* Builder::Aside::at (juce::Point<int> p, std::vector<Tile>& t) const { for (const auto& x : t) if (x.r.contains (p)) return &x; return nullptr; }
@@ -275,7 +274,7 @@ void Builder::Aside::paint (juce::Graphics& g)
 {
     const auto& p = paintOf (*this); const auto r = getLocalBounds().toFloat().reduced (1); g.setColour (aim ? p.wellLit : p.chipMore); g.fillRoundedRectangle (r, p.round); g.setColour (p.edge); g.drawRoundedRectangle (r, p.round, p.line);
     const auto bag = b.proc.baggage(); const auto all = tiles();
-    if (all.empty()) { g.setColour (p.chipMoreWords.withAlpha (0.8f)); g.setFont (wordsOf (*this, 15)); g.drawFittedText ("Kits from elsewhere can have more drums than you have arms. The extra ones wait here, and stay in the kit.\nDrag a sound here to put it to one side.", getLocalBounds().reduced (20, 8), juce::Justification::centred, 3); return; }
+    if (all.empty()) { g.setColour (p.chipMoreWords.withAlpha (0.8f)); g.setFont (wordsOf (*this, 15)); g.drawFittedText ("Kits from elsewhere can have more drums than there are here. The extra ones wait here, and stay in the kit.\nDrag a sound here to put it to one side.", getLocalBounds().reduced (20, 8), juce::Justification::centred, 3); return; }
     g.reduceClipRegion (getLocalBounds().reduced (3));
     for (const auto& t : all) drawSound (g, *this, t.r, *bag->spares[(size_t) t.spare].takes->list[t.sound], p.handle, false, bag->spares[(size_t) t.spare].name());
 }
@@ -299,6 +298,6 @@ void Builder::Aside::mouseWheelMove (const juce::MouseEvent&, const juce::MouseW
 String Builder::Aside::getTooltip()
 {
     auto all = tiles(); const auto* t = at (getMouseXYRelative(), all); if (t == nullptr) return {};
-    const auto bag = b.proc.baggage(); return bag->spares[(size_t) t->spare].takes->list[t->sound]->name + ". Click to hear it, drag it to an arm to play it.";
+    const auto bag = b.proc.baggage(); return bag->spares[(size_t) t->spare].takes->list[t->sound]->name + ". Click to hear it, drag it to a drum to play it.";
 }
 void Builder::Aside::itemDropped (const SourceDetails& d) { aim = false; Load l; if (unpack (d.description, l) && l.from == Load::arm) b.proc.setAside (l.a, l.b); repaint(); }

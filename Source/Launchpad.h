@@ -14,7 +14,7 @@ namespace octo
 struct PadState
 {
     struct One { int takes = 0, last = 0; float loud = 0, level = 0; bool mute = false, solo = false, lock = false, reverse = false; };
-    std::array<One, kArms> arm;
+    std::array<One, kDrums> arm;
     int chosen = 0; bool canGoBack = false;
 };
 
@@ -32,19 +32,24 @@ public:
 
     void setModel (launchpad::Model m) { model = m; }
     void setView (View v) { view = v; }
+    // TAKES, LEVEL and MIX have eight rows or columns for ten drums: this is the first one showing, 0 or 2. The view's own button turns it.
+    int getFirst() const { return first; }
+    static constexpr int kTurn = kDrums - 8;
     View getView() const { return view; }
     PadCommand handle (int id, bool down, const PadState&);         // everything but the hit itself, which can't wait for the window
     launchpad::Frame render (const PadState&) const;
 
     // Which drum a pad hits in a view, and how hard. Safe on any thread. arm -1: none.
     struct Strike { int arm = -1; float velocity = 0; int take = -1; };
-    static Strike strike (View, int id, bool hasVelocity, float velocity);
+    static Strike strike (View, int id, bool hasVelocity, float velocity, int first = 0);
+    static int onPads (int row, int col);        // whose pad it is, in PADS
 
     enum Button { nothing, up, down, left, right, toPads, toTakes, toLevels, toMix, doShuffle, doAnother, doUndo, holdInk, holdDive, holdSqueeze, holdSnip, doStop };
     static Button buttonAt (launchpad::Model, int id);
     static constexpr std::array<float, 8> kSteps { -48, -24, -18, -12, -6, -3, 0, 6 };     // LEVELS, from the bottom, in dB
 private:
-    launchpad::Model model = launchpad::Model::MiniMk3; View view = viewPads;
+    launchpad::Model model = launchpad::Model::MiniMk3; View view = viewPads; int first = 0;
+    std::array<PadCommand, launchpad::kNumIds> pushed;       // what each held pad is holding up, whatever the view does meanwhile
 };
 } // namespace octo
 
@@ -75,7 +80,7 @@ private:
     octo::launchpad::Frame sent {}; bool everything = true; int tick = 0;
     std::string word; double wordAt = 0;                                    // the view's name, crossing the pads
     std::map<juce::String, float> held;                                     // what each held-up parameter goes back to
-    std::atomic<int> view { 0 }; std::array<std::atomic<int>, octo::kArms> counts;      // for the MIDI thread
+    std::atomic<int> view { 0 }, first { 0 }; std::array<std::atomic<int>, octo::kDrums> counts;      // for the MIDI thread
     struct Event { int id; bool down; }; std::array<Event, 256> events; juce::AbstractFifo queue { 256 };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LaunchpadHub)
 };

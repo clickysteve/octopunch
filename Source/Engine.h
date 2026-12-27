@@ -34,18 +34,18 @@ struct MasterSettings
 enum Effect { kEcho, kCave, kSmash, kEffects };
 constexpr int kMacros = 8, kFirstCc = 20;
 
-struct Settings { std::array<ArmSettings, kArms> arm; MasterSettings master; };
+struct Settings { std::array<ArmSettings, kDrums> arm; MasterSettings master; };
 
 class Engine
 {
 public:
-    static constexpr int kVoices = 72, kChunk = 64;
+    static constexpr int kVoices = 88, kChunk = 64;
 
     Engine();
     void prepare (double sampleRate);
     void reset();
     // Adds nothing to what is there already: writes the main pair, and each pair in `own` that isn't null.
-    void process (const juce::MidiBuffer&, float* left, float* right, const std::array<std::array<float*, 2>, kArms>& own, int n, const Settings&);
+    void process (const juce::MidiBuffer&, float* left, float* right, const std::array<std::array<float*, 2>, kDrums>& own, int n, const Settings&);
 
     void tap (int arm, float velocity, int take = -1, int key = kNoNote);     // from the window or a pad: hit this one now. With a key, it is held until release
     void release (int key);
@@ -60,10 +60,10 @@ public:
         std::atomic<float> velocity { 0 }, loud { 0 }, head { -1 };    // head: where in the sample it is, 0..1, or -1
         std::atomic<int> take { 0 };
     };
-    std::array<Seen, kArms> seen;
+    std::array<Seen, kDrums> seen;
     std::atomic<float> loudL { 0 }, loudR { 0 }, squeezedDb { 0 };
     std::array<std::atomic<float>, kEffects> effectLoud;               // what each effect is giving back
-    std::atomic<int> lastNote { kNoNote }, strayNote { kNoNote };      // the last note at all, and the last one no arm wanted
+    std::atomic<int> lastNote { kNoNote }, strayNote { kNoNote };      // the last note at all, and the last one no drum wanted
     std::array<std::atomic<float>, kMacros> cc;                        // the last value from MIDI, 0..1, or -1
 
     int voicesSounding() const { int c = 0; for (auto& v : voices) c += v.on; return c; }
@@ -101,6 +101,7 @@ private:
 
     float matched (int arm, const Sample&) const;
     void hit (int arm, float velocity, int note, int take = -1);
+    bool has (int drum) const { const auto& t = takes[(size_t) drum]; return t != nullptr && ! t->list.isEmpty(); }
     void noteOn (int note, float velocity); void noteOff (int note);
     void render (int from, int to);
     void renderVoice (Voice&, int from, int to);
@@ -116,9 +117,9 @@ private:
     double sr = 44100;
     Settings s;
     std::array<Voice, kVoices> voices;
-    std::array<Bus, kArms> buses;
-    std::array<Takes::Ptr, kArms> takes;
-    std::array<int, kArms> turn {};
+    std::array<Bus, kDrums> buses;
+    std::array<Takes::Ptr, kDrums> takes;
+    std::array<int, kDrums> turn {};
     juce::uint32 rng = 0x0c70b055, order = 0;
 
     std::array<Tap, 64> taps; juce::AbstractFifo tapQueue { 64 }; juce::SpinLock tapping;     // the window and a Launchpad's own thread both tap

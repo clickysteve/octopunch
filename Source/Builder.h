@@ -40,7 +40,7 @@ private:
         bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
         void fileDragMove (const juce::StringArray&, int x, int y) override { over (slotAt ({ x, y })); } void fileDragExit (const juce::StringArray&) override { over (-1); } void filesDropped (const juce::StringArray&, int, int) override;
         void over (int slot) { if (slot != aim) { aim = slot; repaint(); } }
-        juce::Rectangle<int> tile (int) const; juce::Rectangle<int> cross (int i) const { return tile (i).removeFromTop (17).removeFromRight (17); } juce::Rectangle<int> picks() const { return { 8, getHeight() - 24, 96, 18 }; }
+        juce::Rectangle<int> tile (int) const; juce::Rectangle<int> cross (int i) const { return tile (i).removeFromTop (17).removeFromRight (17); } juce::Rectangle<int> picks() const { return { 8, getHeight() - 20, 96, 16 }; }
         int slotAt (juce::Point<int>) const;        // 0..7, or -1 for none
         Builder& b; const int arm; int aim = -1; bool dragging = false; juce::uint32 hits = 0; int lit = 0;
     };

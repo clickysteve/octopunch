@@ -8,7 +8,7 @@ const Inks& sheetInks (int skin)
         { C (0xff06394a), C (0xffff6f1f), C (0xff008c9e), C (0xffa5ebe4), C (0xff5fd6cf), C (0xffc23c00), C (0xffff9a3d), C (0xffc23c00), C (0xffff6f1f), {} },
         { C (0xff151515), C (0xfff5281e), C (0xff151515), C (0xffffd0ca), C (0xffe4e4e4), C (0xff151515), C (0xffffffff), C (0xffd31a10), C (0xfff5281e), {} },
         { C (0xff16204a), C (0xffffc928), C (0xff16204a), C (0xffdfe8ff), C (0xffa9c4ff), C (0xffe08a00), C (0xffffc928), C (0xffd42a1e), C (0xffffc928),
-          { C (0xffff4b3e), C (0xff2fbf5b), C (0xffff9d1c), C (0xffffe14d), C (0xff3f7bff), C (0xffa05cff), C (0xffff5fb0), C (0xffb4c3ee) }, true } } };
+          { C (0xffff4b3e), C (0xff2fbf5b), C (0xffff9d1c), C (0xffffe14d), C (0xff3f7bff), C (0xffa05cff), C (0xffff5fb0), C (0xffb4c3ee), C (0xffc99a5b), C (0xff27cfe2) }, true } } };
     return all[(size_t) juce::jlimit (0, 2, skin - skins::sheetTangerine)];
 }
 static const C paper { 0xffffffff };
@@ -41,25 +41,26 @@ juce::Font SheetLook::title (float size)
 // ---------- the drummer ----------
 SheetScene::SheetScene (Board& b, const Inks& k) : Scene (b, W, H), inks (k)
 {
-    blank = paper; head = skins::shape ("M-40 130C120 90 236 190 226 330C222 400 236 470 190 530C130 600 0 590 -40 560Z");
+    blank = paper; for (int i = 0; i < octo::kArms; ++i) reach[(size_t) i].x = (float) (kTable + i * kRow) + 27.5f; head = skins::shape ("M-40 130C120 90 236 190 226 330C222 400 236 470 190 530C130 600 0 590 -40 560Z");
     const auto shade = skins::shape ("M130 160C230 220 226 330 218 400C212 480 210 520 150 560C100 590 30 580 -20 570C120 500 180 330 130 160Z");
     const auto turn = AffineTransform::rotation (juce::degreesToRadians (35.0f)), back = turn.inverted();
     for (int x = -60; x < 90; ++x) for (int y = -60; y < 90; ++y) { const P p = P ((float) x * 9, (float) y * 9).transformedBy (turn); if (shade.contains (p) && head.contains (p.translated (4, 0))) dots.addEllipse (disc (p, 2.9f)); } juce::ignoreUnused (back);
 }
-static float rowMid (int i) { return (float) (SheetScene::kTable + i * SheetScene::kRow) + 34.5f; }
-int SheetScene::drumAt (P p) const { p.y += kTop; for (int i = 0; i < octo::kArms; ++i) if (p.x > 262 && std::abs (p.y - rowMid (i)) < 34.5f) return i; return -1; }
+static float rowMid (int i) { return (float) (SheetScene::kTable + i * SheetScene::kRow) + 27.5f; }
+int SheetScene::drumAt (P p) const { p.y += kTop; for (int i = 0; i < octo::kDrums; ++i) if (p.x > 262 && std::abs (p.y - rowMid (i)) < 27.5f) return i; return -1; }
 float SheetScene::middle (int i, P p) const { return 1 - 0.7f * juce::jmin (1.0f, std::abs (p.x - 336) / 60 + 0 * (float) i); }
 void SheetScene::strike (int i, float v)
 {
-    dip[(size_t) i].v += 210 * (0.4f + v); sway[(size_t) i].v += ((i & 1) != 0 ? 420.0f : -420.0f) * (0.3f + v);
+    const auto a = (size_t) arms.strike (i, now); reach[a].x = rowMid (i); reach[a].v = 0;
+    dip[(size_t) i].v += 170 * (0.4f + v); sway[a].v += ((i & 1) != 0 ? 420.0f : -420.0f) * (0.3f + v);
     nod.v += (i == 0 ? 170.0f : 60.0f) * (0.3f + v); lean.v += (i < 4 ? -0.35f : 0.35f) * v; lookAt = (rowMid (i) - 352) / 24;
 }
 void SheetScene::move (float dt)
 {
-    chosen = proc.chosen;
+    chosen = proc.chosen; arms.settle (now);
     for (int k = 0; k < 4; ++k)
     {
-        for (size_t i = 0; i < octo::kArms; ++i) { dip[i].step (due ((int) i) < 0.1f ? -5.0f : 0.0f, 30, 0.28f, dt / 4); sway[i].step (0, 21, 0.18f, dt / 4); }
+        for (size_t i = 0; i < octo::kDrums; ++i) { dip[i].step (due ((int) i) < 0.1f ? -4.0f : 0.0f, 30, 0.28f, dt / 4); if (i < octo::kArms) { sway[i].step (0, 21, 0.18f, dt / 4); reach[i].step (rowMid (arms.at[i]), 15, 0.75f, dt / 4); } }
         nod.step (0, 18, 0.35f, dt / 4); lean.step (0.012f * std::sin ((float) now * 0.9f), 13, 0.4f, dt / 4); gazeY.step (now - hitLast > 1.6 ? 1.5f * std::sin ((float) now * 0.5f) : lookAt, 26, 0.75f, dt / 4);
     }
 }
@@ -69,32 +70,32 @@ void SheetScene::draw (juce::Graphics& g)
     const auto fill = [&] (const Path& p, C c) { g.setColour (c); g.fillPath (p); }; const auto line = [&] (const Path& p, float w) { g.setColour (inks.ink); g.strokePath (p, pen (w)); };
     g.setColour (inks.halo); g.fillEllipse (disc ({ 70, 380 }, 236 + 10 * limbs[0].flash));
     g.setColour (inks.row); g.fillRect (276, kTable + chosen * kRow, 122, kRow);
-    g.setColour (inks.ink); for (int i = 0; i <= octo::kArms; ++i) g.fillRect (276, kTable + i * kRow - (i < 8 ? 1 : 0), 122, 2);
+    g.setColour (inks.ink); for (int i = 0; i <= octo::kDrums; ++i) g.fillRect (276, kTable + i * kRow - (i < octo::kDrums ? 1 : 0), 122, 2);
     const auto body = AffineTransform::rotation (lean.x, 40, 600).translated (0, nod.x * 0.8f + 2.5f * std::sin ((float) now * 1.6f));
     for (int i = 0; i < octo::kArms; ++i)
     {
-        const auto n = (size_t) i; const float y = rowMid (i), f = (float) i; constexpr int N = 24;
-        const P a = P (96, 250 + f * 32).transformedBy (body), b = P (190, 250 + f * 32 + (f - 3.5f) * 22).transformedBy (body) + P (0, sway[n].x), c (200, y - sway[n].x * 0.8f), d (306, y + dip[n].x);
-        const float pulse = since (i) / 0.20f;                  // the hit goes on down the arm, as a bulge
+        const auto n = (size_t) i, at_ = (size_t) arms.at[n]; const float y = reach[n].x, f = (float) i; constexpr int N = 24;
+        const P a = P (96, 250 + f * 32).transformedBy (body), b = P (190, 250 + f * 32 + (f - 3.5f) * 22).transformedBy (body) + P (0, sway[n].x), c (200, y - sway[n].x * 0.8f), d (306, y + dip[at_].x);
+        const float pulse = since ((int) at_) / 0.20f;                  // the hit goes on down the arm, as a bulge
         std::array<P, N + 1> mid, nor; std::array<float, N + 1> w;
         for (int k = 0; k <= N; ++k)
         {
             const float t = (float) k / N, u = 1 - t; const auto at = (size_t) k; mid[at] = a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t);
             const P v = (b - a) * (3 * u * u) + (c - b) * (6 * u * t) + (d - c) * (3 * t * t); const float l = juce::jmax (0.01f, v.getDistanceFromOrigin()); nor[at] = { -v.y / l, v.x / l };
-            w[at] = (54 - 34 * std::pow (t, 0.7f)) * 0.5f * (1 + (pulse < 1.2f ? 0.55f * limbs[n].power * std::exp (-std::pow ((t - 0.95f + 0.55f * pulse) * 6, 2.0f)) : 0.0f));
+            w[at] = (54 - 34 * std::pow (t, 0.7f)) * 0.5f * (1 + (pulse < 1.2f ? 0.55f * limbs[at_].power * std::exp (-std::pow ((t - 0.95f + 0.55f * pulse) * 6, 2.0f)) : 0.0f));
         }
         Path arm; arm.startNewSubPath (mid[0] + nor[0] * w[0]); for (size_t k = 1; k <= N; ++k) arm.lineTo (mid[k] + nor[k] * w[k]); for (int k = N; k >= 0; --k) arm.lineTo (mid[(size_t) k] - nor[(size_t) k] * w[(size_t) k]); arm.closeSubPath();
         fill (arm, inks.arm (i)); { auto o = arm; o.applyTransform (AffineTransform::translation (5, 6)); line (o, 3.5f); }
         for (int k = 0; k < 5; ++k) { const auto at = (size_t) juce::roundToInt ((0.36f + 0.11f * (float) k) * N); const auto e = disc (mid[at] + P (4, 7), 8 - 1.1f * (float) k); g.setColour (paper); g.fillEllipse (e); g.setColour (inks.ink); g.drawEllipse (e, 3); }
     }
-    for (int i = 0; i < octo::kArms; ++i)
+    for (int i = 0; i < octo::kDrums; ++i)
     {
         const auto n = (size_t) i; const float y = (float) (kTable + i * kRow) + dip[n].x, x = 282, fat = juce::jlimit (-6.0f, 6.0f, dip[n].x * 0.5f);
-        Path p; p.startNewSubPath (x - fat, y + 18); p.lineTo (x - fat, y + 52); p.addCentredArc (x + 54, y + 52, 54 + fat, 9, 0, -juce::MathConstants<float>::halfPi, -3 * juce::MathConstants<float>::halfPi, false); p.lineTo (x + 108 + fat, y + 18); p.closeSubPath();
+        Path p; p.startNewSubPath (x - fat, y + 13); p.lineTo (x - fat, y + 41); p.addCentredArc (x + 54, y + 41, 54 + fat, 8, 0, -juce::MathConstants<float>::halfPi, -3 * juce::MathConstants<float>::halfPi, false); p.lineTo (x + 108 + fat, y + 13); p.closeSubPath();
         const bool idle = limbs[n].muted || limbs[n].empty; fill (p, idle ? inks.drum (i).interpolatedWith (paper, 0.55f) : inks.drum (i)); if (inks.eight) line (p, 3.5f);
-        const R top (x - fat, y + 8, 108 + 2 * fat, 20); g.setColour (paper.interpolatedWith (inks.halo, limbs[n].flash)); g.fillEllipse (top); g.setColour (inks.ink); g.drawEllipse (top, 3.5f);
+        const R top (x - fat, y + 4, 108 + 2 * fat, 18); g.setColour (paper.interpolatedWith (inks.halo, limbs[n].flash)); g.fillEllipse (top); g.setColour (inks.ink); g.drawEllipse (top, 3.5f);
         if (const float s = since (i); s < 0.22f && ! limbs[n].muted)
-            for (float q : { -1.6f, -0.6f, 0.6f, 1.6f }) { const float go = std::sqrt (s / 0.22f), len = (10 + 10 * limbs[n].power) * (1 - go); const P o (x + 54 + q * 20, y + 8), way (q * 0.45f, -1); g.setColour (inks.eight ? inks.ink : inks.skin); g.drawLine ({ o + way * (18 * go), o + way * (18 * go + len) }, 5); }
+            for (float q : { -1.6f, -0.6f, 0.6f, 1.6f }) { const float go = std::sqrt (s / 0.22f), len = (10 + 10 * limbs[n].power) * (1 - go); const P o (x + 54 + q * 20, y + 4), way (q * 0.45f, -1); g.setColour (inks.eight ? inks.ink : inks.skin); g.drawLine ({ o + way * (18 * go), o + way * (18 * go + len) }, 5); }
     }
     juce::Graphics::ScopedSaveState ss (g); g.addTransform (body);
     fill (head, inks.skin.interpolatedWith (inks.alarm, inks.eight ? 0.0f : 0.25f * frenzy)); fill (dots, inks.shade); { auto o = head; o.applyTransform (AffineTransform::translation (5, 6)); line (o, 5); }
@@ -113,13 +114,13 @@ void SheetScene::draw (juce::Graphics& g)
 }
 void SheetScene::drawWords (juce::Graphics& g)
 {
-    g.setFont (SheetLook::title (16.5f));
-    for (int i = 0; i < octo::kArms; ++i) { const auto c = inks.drum (i); g.setColour (limbs[(size_t) i].muted || limbs[(size_t) i].empty || pale (c) ? inks.ink : paper); g.drawText (octo::arms()[(size_t) i].name, R (282, (float) (kTable + i * kRow - kTop) + 30 + dip[(size_t) i].x, 108, 28), juce::Justification::centred, false); }
+    g.setFont (SheetLook::title (15.5f));
+    for (int i = 0; i < octo::kDrums; ++i) { const auto c = inks.drum (i); g.setColour (limbs[(size_t) i].muted || limbs[(size_t) i].empty || pale (c) ? inks.ink : paper); g.drawText (octo::arms()[(size_t) i].name, R (282, (float) (kTable + i * kRow - kTop) + 21 + dip[(size_t) i].x, 108, 27), juce::Justification::centred, false); }
 }
 
 // ---------- a row of the table ----------
 struct Column { const char *id, *name, *tip; int x, w; Ctl::Kind kind; };
-static const std::array<Column, 8> columns { { { "level", "LEVEL", "How loud this arm is", 542, 96, Ctl::level }, { "pan", "PAN", "Left or right", 650, 54, Ctl::bar }, { "pitch", "PITCH", "Tuning, by playing it faster or slower", 722, 54, Ctl::bar }, { "decay", "DECAY", "How long before it has died away. All the way up plays the whole sample.", 794, 54, Ctl::bar },
+static const std::array<Column, 8> columns { { { "level", "LEVEL", "How loud this drum is", 542, 96, Ctl::level }, { "pan", "PAN", "Left or right", 650, 54, Ctl::bar }, { "pitch", "PITCH", "Tuning, by playing it faster or slower", 722, 54, Ctl::bar }, { "decay", "DECAY", "How long before it has died away. All the way up plays the whole sample.", 794, 54, Ctl::bar },
     { "tone", "TONE", "Left: darker. Right: thinner.", 866, 54, Ctl::bar }, { "echo", "ECHO", "How much goes to the echo", 934, 48, Ctl::dot }, { "cave", "CAVE", "How much goes to the cave", 994, 48, Ctl::dot }, { "smash", "SMASH", "How much goes to the smasher", 1054, 48, Ctl::dot } } };
 SheetRow::SheetRow (SkinView& v, const Inks& k, int a) : view (v), inks (k), arm (a)
 {
@@ -129,10 +130,10 @@ SheetRow::SheetRow (SkinView& v, const Inks& k, int a) : view (v), inks (k), arm
         auto* t = ctls.add (new Ctl (v, OctoPunchProcessor::armId (a, c.id), c.name, c.tip, c.kind)); t->arm = a; t->words = k.ink; addAndMakeVisible (t); const int x = c.x - 398;
         t->tint = k.eight ? k.arm (a) : c.kind != Ctl::dot ? k.skin : String (c.id) == "echo" ? k.skin : String (c.id) == "cave" ? k.second : k.ink;
         if (c.kind == Ctl::dot) t->value.setJustificationType (juce::Justification::centred); else t->value.setJustificationType (juce::Justification::centredLeft);
-        t->place ({}, c.kind == Ctl::level ? juce::Rectangle<int> (x - 3, 8, c.w + 6, 36) : c.kind == Ctl::dot ? juce::Rectangle<int> (x + 1, 3, 46, 46) : juce::Rectangle<int> (x - 2, 12, c.w + 4, 28), { x - 1, 47, c.kind == Ctl::level ? c.w : c.w + 6, 19 });
+        t->place ({}, c.kind == Ctl::level ? juce::Rectangle<int> (x - 3, 2, c.w + 6, 32) : c.kind == Ctl::dot ? juce::Rectangle<int> (x + 6, 1, 36, 36) : juce::Rectangle<int> (x - 2, 4, c.w + 4, 28), { x - 1, 35, c.kind == Ctl::level ? c.w : c.w + 6, 19 });
     }
     for (auto [s, id] : { std::pair { &mute, "mute" }, { &solo, "solo" } }) { s->attach (*v.proc.apvts.getParameter (OctoPunchProcessor::armId (a, id))); s->setTooltip (s->getName()); addAndMakeVisible (s); }
-    mute.setBounds (108, 6, 26, 26); solo.setBounds (108, 36, 26, 26);
+    mute.setBounds (108, 3, 26, 24); solo.setBounds (108, 29, 26, 24);
 }
 void SheetRow::look_()
 {
@@ -143,14 +144,14 @@ void SheetRow::look_()
 }
 void SheetRow::paint (juce::Graphics& g)
 {
-    g.fillAll (dropping ? inks.halo : chosen ? inks.row : paper); g.setColour (inks.ink); g.fillRect (0, 0, getWidth(), 1); if (arm == 7) g.fillRect (0, getHeight() - 1, getWidth(), 1);
+    g.fillAll (dropping ? inks.halo : chosen ? inks.row : paper); g.setColour (inks.ink); g.fillRect (0, 0, getWidth(), 1); if (arm == octo::kDrums - 1) g.fillRect (0, getHeight() - 1, getWidth(), 1);
     if (const auto t = view.proc.takes (arm); t != nullptr && ! t->list[0]->shape.empty())
     {
         const octo::Sample::Ptr s = t->list[0]; const int n = (int) s->shape.size(); float top = 0.05f; for (const auto& v : s->shape) top = juce::jmax (top, v.getEnd(), -v.getStart());
         g.setColour (inks.eight ? inks.ink : inks.second);
-        for (int k = 0; k < 25; ++k) { float m = 0; for (int q = k * n / 25; q < juce::jmax (k * n / 25 + 1, (k + 1) * n / 25) && q < n; ++q) m = juce::jmax (m, s->shape[(size_t) q].getEnd(), -s->shape[(size_t) q].getStart()); const float h = 3 + 37 * std::pow (m / top, 0.7f); g.fillRect (2.0f + (float) k * 4, 25 - h / 2, 2.8f, h); }
+        for (int k = 0; k < 25; ++k) { float m = 0; for (int q = k * n / 25; q < juce::jmax (k * n / 25 + 1, (k + 1) * n / 25) && q < n; ++q) m = juce::jmax (m, s->shape[(size_t) q].getEnd(), -s->shape[(size_t) q].getStart()); const float h = 3 + 29 * std::pow (m / top, 0.7f); g.fillRect (2.0f + (float) k * 4, 19 - h / 2, 2.8f, h); }
     }
-    g.setColour (inks.ink); g.setFont (look::wordsOf (*this, 15, true)); g.drawFittedText (dropping ? String ("drop it!") : sound, 2, 47, 102, 19, juce::Justification::centredLeft, 1, 0.7f);
+    g.setColour (inks.ink); g.setFont (look::wordsOf (*this, 15, true)); g.drawFittedText (dropping ? String ("drop it!") : sound, 2, 35, 102, 18, juce::Justification::centredLeft, 1, 0.7f);
 }
 void SheetRow::mouseDown (const juce::MouseEvent& e)
 {
@@ -163,8 +164,8 @@ void SheetRow::filesDropped (const juce::StringArray& s, int, int) { dropping = 
 // ---------- the sheet ----------
 Sheet::Sheet (Board& b, const Inks& k) : SkinView (b), inks (k), drummer (b, k)
 {
-    addAndMakeVisible (drummer); for (int i = 0; i < octo::kArms; ++i) addChildComponent (rows.add (new SheetRow (*this, k, i)));
-    tab ("TABLE", "Everybody at once", table).setBounds (20, 72, 78, 32); tab ("SOUND", "One arm at a time: its sample and what is done to it", sound).setBounds (102, 72, 78, 32); tab ("EFFECTS", "The echo, the cave, the smasher and what it's all played through", effectsPage).setBounds (184, 72, 86, 32);
+    addAndMakeVisible (drummer); for (int i = 0; i < octo::kDrums; ++i) addChildComponent (rows.add (new SheetRow (*this, k, i)));
+    tab ("TABLE", "Everybody at once", table).setBounds (20, 72, 78, 32); tab ("SOUND", "One drum at a time: its sample and what is done to it", sound).setBounds (102, 72, 78, 32); tab ("EFFECTS", "The echo, the cave, the smasher and what it's all played through", effectsPage).setBounds (184, 72, 86, 32);
     for (auto* c : macros) { c->words = paper; c->tint = k.skin; c->nameSize = 17; c->valueSize = 16; }
     for (auto* c : knobs) { c->words = k.ink; c->nameSize = 16; c->valueSize = 16; c->value.setJustificationType (juce::Justification::centredRight); } for (auto* c : effects) { c->words = k.ink; c->tint = k.skin; c->nameSize = 17; c->valueSize = 17; c->value.setJustificationType (juce::Justification::centredRight); }
 }
@@ -177,7 +178,7 @@ void Sheet::layOut()
     shuffle.setToggleState (true, juce::dontSendNotification);
     for (int j = 0; j < 7; ++j) { const int x = 24 + j * 108; put (*macros[j], { x, 678, 100, 20 }, { x, 704, 92, 26 }, { x, 734, 92, 20 }); }
     put (through, 792, 703, 136, 34); put (*macros[7], { 952, 678, 144, 20 }, { 952, 704, 144, 32 }, { 952, 740, 144, 20 });
-    if (page == table) { for (int i = 0; i < octo::kArms; ++i) put (*rows[i], 398, SheetScene::kTable + i * SheetScene::kRow, 722, SheetScene::kRow); return; }
+    if (page == table) { for (int i = 0; i < octo::kDrums; ++i) put (*rows[i], 398, SheetScene::kTable + i * SheetScene::kRow, 722, SheetScene::kRow); return; }
     if (page == sound)
     {
         put (wave, 414, 124, 690, 206); put (reverse, 744, 300, 90, 30); put (lock, 840, 300, 64, 30); put (load, 910, 300, 72, 30); put (roll, 988, 300, 116, 30);
@@ -219,7 +220,7 @@ void Sheet::drawBar (juce::Graphics& g, R r, const Ctl& c)
     const float at = c.at(), zero = c.zero(); const bool on = c.slider.isMouseOverOrDragging() || c.slider.hasKeyboardFocus (true); const C K = inks.ink;
     if (c.kind == Ctl::dot)
     {
-        const auto o = r.getCentre(); const auto e = disc (o, 21); g.setColour (paper); g.fillEllipse (e); g.setColour (c.tint); g.fillEllipse (disc (o, 4 + 17 * std::sqrt (at))); g.setColour (K); g.drawEllipse (e, on ? 3.5f : 2.0f); return;
+        const auto o = r.getCentre(); const auto e = disc (o, r.getWidth() / 2 - 2); g.setColour (paper); g.fillEllipse (e); g.setColour (c.tint); g.fillEllipse (disc (o, 3 + (r.getWidth() / 2 - 5) * std::sqrt (at))); g.setColour (K); g.drawEllipse (e, on ? 3.5f : 2.0f); return;
     }
     if (&c == macros[7])       // the master: how loud both sides are, with the level's mark across them
     {

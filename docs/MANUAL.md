@@ -16,11 +16,16 @@ WAV, AIFF, FLAC and Ogg, and on a Mac MP3, M4A and whatever else Core Audio read
 
 ## Playing
 
-Click a drum to hit it, harder nearer the middle. Keys **1** to **8** work when the window has the keyboard. Click the
+Click a drum to hit it, harder nearer the middle. Keys **1** to **9** and **0** play them in order, **9** the ride and **0** the crash, when the window has the keyboard. Click the
 octopus's head if it's too bright in here.
 
+There are ten drums and eight arms. Eight of the drums have an arm of their own. The arm that plays OPEN also reaches for the **RIDE**, and FX's for the
+**CRASH**; if it's busy, a free one helps, so you always hear every hit. In the rest of this manual, and in the window, the ride and the crash count as arms: they have all
+the same controls.
+
 Each arm listens to two notes, **NOTE** and **ALSO**. *Learn* takes the next one you play. If a note arrives that nobody
-plays, the line under the logo says so.
+plays, the line under the logo says so. While RIDE has no sound, OPEN plays the ride's note if it's one of its two, and FX does the same for CRASH. That's how
+older projects go on sounding as they did.
 
 ## One arm
 
@@ -52,8 +57,8 @@ skin has every control. Octo Punch remembers your choice on this computer, for t
 | Skin | |
 |---|---|
 | **Under the sea** | The drummer behind its kit. The rest of this manual shows this one. |
-| **Fight night** | A boxing ring. Every hit is a punch. |
-| **Print sheet, tangerine**, **red** or **all colours** | All eight arms at once, in a table. |
+| **Fight night** | A boxing ring. Every hit is a punch. This is the one you start with. |
+| **Print sheet, tangerine**, **red** or **all colours** | All ten drums at once, in a table. |
 
 ![Fight night](images/fight-night.png)
 
@@ -119,7 +124,7 @@ A white dot on a knob shows where a MIDI controller has taken it. Move the knob 
   between them; click to change.
 - **SPARE** holds sounds that are in the kit but that nobody plays. Drag things there to keep them for later, and back to use them. Double-click
   gives one to the chosen arm.
-- **1** to **8** play the arms, Space repeats the last sound, Cmd-Z undoes, Esc closes.
+- **1** to **9** and **0** play the arms, Space repeats the last sound, Cmd-Z undoes, Esc closes.
 
 **SAVE** keeps the kit in the kit menu under its name; **EXPORT** makes one file to share. A name and a line about it travel with it.
 
@@ -137,12 +142,12 @@ The four buttons along the top right choose what the pads do:
 
 | Button (Mini) | Pads |
 |---|---|
-| **Drums**: PADS | Each arm has a block, four wide and two high: KICK and SNARE nearest you, then HAT and OPEN, the toms, FX and CLAP. The Mini can't feel how hard you hit, so further right in a block is harder. |
-| **Keys**: TAKES | A row for each arm, KICK at the top, and a pad for each variation. |
-| **User**: LEVEL | Eight faders, one for each arm, from -48 to +6 dB. |
-| **Session**: MIX | A column for each arm. From the top: mute, solo, lock, reverse; hold for echo, cave and smash; and the bottom row plays it. |
+| **Drums**: PADS | Each arm has a block, four wide and two high: KICK and SNARE nearest you, then HAT and OPEN, and the toms. FX and CLAP share the next two rows with RIDE and CRASH, one row each: FX and CLAP, then RIDE and CRASH at the top. The Mini can't feel how hard you hit, so further right in a block is harder. |
+| **Keys**: TAKES | A row for each arm, KICK at the top, and a pad for each variation. Press the button again for the last eight, down to CRASH. |
+| **User**: LEVEL | A fader for each arm, from -48 to +6 dB. Eight at a time: press the button again for the last eight. |
+| **Session**: MIX | A column for each arm. From the top: mute, solo, lock, reverse; hold for echo, cave and smash; and the bottom row plays it. Press the button again for the last eight. |
 
-The first two arrows change kit and the other two choose an arm. Down the right-hand side, from the top:
+The first two arrows change kit and the other two choose an arm, turning to the ones it is among. Down the right-hand side, from the top:
 
 | | |
 |---|---|
@@ -171,7 +176,7 @@ nor are the Launchpad's hold-down effects, which go back by themselves.
 wherever you like, to send to somebody. A shared kit never says where your samples were on your disk.
 
 **IMPORT** in the builder, or *Open a kit file* in the kit menu, opens Slop Factory kits from The Breakery, DOWNBEAT or anything else that writes
-them, and `.breakery-kit` files from The Breakery's first release. Arms take the drums that suit them. If a kit has more drums than you have arms,
+them, and `.breakery-kit` files from The Breakery's first release. Drums go where they suit, so a Breakery ride and crash are played as themselves. If a kit has more drums than you have arms,
 the others wait under **SPARE** in the builder. They stay in the kit when you save it, and so does everything other applications have
 noted down in it, so a kit can go back where it came from without losing anything.
 
@@ -181,5 +186,5 @@ A project carries up to 128 MB of samples. Anything past that is remembered by w
 
 ## Separate outputs
 
-There are nine stereo outputs: the main mix, then one for each arm in the order of the cards. *Every arm to its own output*
+There are eleven stereo outputs: the main mix, then one for each arm in the order of the cards. *Every arm to its own output*
 in the kit menu switches them all. In Logic, choose the multi-output version when you add the instrument.

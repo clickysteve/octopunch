@@ -7,9 +7,10 @@ namespace
 {
 const C line { 0xff3b0a14 }, navy { 0xff0a1030 }, gold { 0xffffcf3a }, yellow { 0xffffe11c }, white { 0xffffffff }, night { 0xff050817 };
 struct Shades { C base, shade, light; };
-const std::array<Shades, octo::kArms> shades { { { C (0xfff0303a), C (0xffa8101f), C (0xffff8b84) }, { C (0xff17a84c), C (0xff0a6a2c), C (0xff7df0a0) }, { C (0xffff9a1f), C (0xffc25a00), C (0xffffd08a) }, { C (0xffffd91c), C (0xffc79200), C (0xfffff3a0) },
-    { C (0xff2f7bff), C (0xff1243b8), C (0xff9cc8ff) }, { C (0xff9a4dff), C (0xff5a1fb0), C (0xffd5b0ff) }, { C (0xffff4aa8), C (0xffb8186c), C (0xffffb0d8) }, { C (0xfff2f4fb), C (0xffa9b2cf), C (0xffffffff) } } };
-bool lightWords (int i) { return i == 0 || i == 1 || i == 4 || i == 5; }
+const std::array<Shades, octo::kDrums> shades { { { C (0xfff0303a), C (0xffa8101f), C (0xffff8b84) }, { C (0xff17a84c), C (0xff0a6a2c), C (0xff7df0a0) }, { C (0xffff9a1f), C (0xffc25a00), C (0xffffd08a) }, { C (0xffffd91c), C (0xffc79200), C (0xfffff3a0) },
+    { C (0xff2f7bff), C (0xff1243b8), C (0xff9cc8ff) }, { C (0xff9a4dff), C (0xff5a1fb0), C (0xffd5b0ff) }, { C (0xffff4aa8), C (0xffb8186c), C (0xffffb0d8) }, { C (0xfff2f4fb), C (0xffa9b2cf), C (0xffffffff) },
+    { C (0xffb07a3c), C (0xff70451a), C (0xffecc78c) }, { C (0xff1fc6dd), C (0xff0b7f96), C (0xffb4f6ff) } } };
+bool lightWords (int i) { return i == 0 || i == 1 || i == 4 || i == 5 || i == octo::kRideDrum; }
 float mix (float a, float b, float t) { return a + (b - a) * t; }
 P mix (P a, P b, float t) { return a + (b - a) * t; }
 void fill (juce::Graphics& g, const Path& p, C c) { g.setColour (c); g.fillPath (p); }
@@ -118,11 +119,11 @@ void FightLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const 
 void FightLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) { g.setColour (navy.withAlpha (b.isEnabled() ? 1.0f : 0.6f)); g.setFont (words (b.getHeight() > 40 ? 23.0f : 19.0f, true)); g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (5, 1), juce::Justification::centred, 1, 0.75f); }
 
 // ---------- the ring ----------
-Ring::Ring (Board& b) : Scene (b, W, H) { blank = navy; finest = 1.5f; wanted = 1.5f; notes.fill (-99); for (auto& f : fists) f.lift.x = f.whip.x = 1; words(); }
+Ring::Ring (Board& b) : Scene (b, W, H) { blank = navy; finest = 1.5f; wanted = 1.5f; notes.fill (-99); arms.ride = { 3, 2, 1, 0 }; arms.crash = { 6, 7, 5, 4 }; for (auto& f : fists) f.lift.x = f.whip.x = 1; words(); }
 void Ring::words()
 {
     const auto outline = [] (const juce::Font& f, const String& s, R r) { juce::GlyphArrangement a; a.addFittedText (f, s, r.getX(), r.getY(), r.getWidth(), r.getHeight(), juce::Justification::centred, 1, 0.7f); Path p; a.createPath (p); return p; };
-    for (int i = 0; i < octo::kArms; ++i) if (const int n = juce::roundToInt (proc.value (i, "note")); n != notes[(size_t) i])
+    for (int i = 0; i < octo::kDrums; ++i) if (const int n = juce::roundToInt (proc.value (i, "note")); n != notes[(size_t) i])
     {
         notes[(size_t) i] = n; ++lettering; names[(size_t) i] = outline (FightLook::title (20), octo::arms()[(size_t) i].name, { -62, 34, 124, 28 });
         noteNames[(size_t) i] = outline (FightLook().words (20, false), n < 0 ? String ("no note") : juce::MidiMessage::getMidiNoteName (n, true, true, 3), { -60, 60, 120, 24 });
@@ -130,27 +131,33 @@ void Ring::words()
 }
 int Ring::drumAt (P p) const
 {
-    p.y += kTop; if (mode == mixer) return -1;
+    p.y += kTop; const int m = mode; if (m == mixer) return -1;
+    for (int i = octo::kArms; i < octo::kDrums; ++i) { float s; const P c = p - hung (i, m, &s); if (juce::square (c.x / (92 * s)) + juce::square (c.y / (52 * s)) < 1) return i; }
     if (p.y > 462) { const int i = juce::roundToInt ((p.x - 78) / 138); return i >= 0 && i < octo::kArms && std::abs (p.x - drumX (i)) < 69 ? i : -1; }
     return -1;
 }
-float Ring::middle (int i, P p) const { return 1 - 0.7f * juce::jmin (1.0f, std::abs (p.x - drumX (i)) / 62); }
+float Ring::middle (int i, P p) const { return 1 - 0.7f * juce::jmin (1.0f, std::abs (p.x - spot (i, mode).x) / 62); }
+P Ring::hung (int i, int m, float* size) { if (size != nullptr) *size = m == sound ? 0.66f : 1.0f; const bool ride = i == octo::kRideDrum; return m == sound ? P (ride ? 824.0f : 1052.0f, 150) : P (ride ? 214.0f : 906.0f, 172); }
+P Ring::spot (int i, int m) const { return i >= octo::kArms ? hung (i, m) : m == mixer ? P ((float) channelX (i) + 55, 392) : P (drumX (i), 470); }
 static int ring3 (int i) { return (int) (std::abs ((float) i - 3.5f) - 0.5f); }      // 0 for the two in the middle, 3 for the ends
 
 void Ring::strike (int i, float v)
 {
-    auto& f = fists[(size_t) i]; const float side = i < 4 ? -1.0f : 1.0f, far = (float) ring3 (i) / 3;
-    f.lift.x = 0; f.lift.v = 0; f.whip.v += 9 * v; f.hold = 0.030f + 0.030f * v; f.dip.v += 330 * (0.4f + v); f.spin = dice.nextFloat() * 0.5f - 0.25f;
-    lookX = juce::jlimit (-13.0f, 13.0f, (drumX (i) - 560) / 34); lookY = 13; wince = juce::jmax (wince, v);
+    const int m = mode; const P where = spot (i, m); const bool cymbal = i >= octo::kArms;
+    auto& f = fists[(size_t) arms.strike (i, now)]; const float side = where.x < 560 ? -1.0f : 1.0f, far = juce::jmin (1.0f, std::abs (where.x - 560) / 483);
+    if (cymbal) { f.toward = i; f.reach.x = 1; f.reach.v = 0; } else { f.reach.x = f.reach.v = 0; f.lift.x = 0; f.lift.v = 0; f.hold = 0.030f + 0.030f * v; }
+    f.whip.v += 9 * v; dips[(size_t) i].v += (cymbal ? -side * 6.5f : 330.0f) * (0.4f + v); spins[(size_t) i] = dice.nextFloat() * 0.5f - 0.25f;
+    lookX = juce::jlimit (-13.0f, 13.0f, (where.x - 560) / 34); lookY = cymbal ? -12.0f : 13.0f; wince = juce::jmax (wince, v);
     duck.v += (i == 0 ? 330.0f : 150.0f) * (0.25f + v); sideways.v += side * (120 + 160 * far) * v; roll.v += side * (0.55f + 0.7f * far) * v; squash.v += (i == 0 ? 2.6f : 1.3f) * v; crabby.v += 60 * v;
     jump.v -= (i == 0 || i == 1 ? 150.0f : 50.0f) * v; if (i == 0 || i == 1 || v > 0.9f) shake = juce::jmax (shake, (i == 0 ? 1.0f : 0.6f) * v * v);
-    const float y = mode == mixer ? 392.0f : 470.0f; const int n = 2 + (int) (6 * v);
-    for (int k = 0; k < n; ++k) { const float a = -kPi * (0.08f + 0.84f * dice.nextFloat()), s = 260 + 420 * v * dice.nextFloat(); sparks[nextSpark++ % sparks.size()] = { { drumX (i), y }, { s * std::cos (a), s * std::sin (a) }, 0, 0.28f + 0.3f * dice.nextFloat(), 6 + 7 * dice.nextFloat(), dice.nextFloat() * 6, 0 }; }
+    const int n = 2 + (int) (6 * v);
+    for (int k = 0; k < n; ++k) { const float a = -kPi * (0.08f + 0.84f * dice.nextFloat()), s = 260 + 420 * v * dice.nextFloat(); sparks[nextSpark++ % sparks.size()] = { where, { s * std::cos (a), s * std::sin (a) }, 0, 0.28f + 0.3f * dice.nextFloat(), 6 + 7 * dice.nextFloat(), dice.nextFloat() * 6, 0 }; }
     if (v > 0.75f && mode != sound) for (int k = 0; k < 2; ++k) sparks[nextSpark++ % sparks.size()] = { { 560 - side * (150 + 40 * dice.nextFloat()), 170 + 90 * dice.nextFloat() }, { -side * (120 + 160 * dice.nextFloat()), -190 - 120 * dice.nextFloat() }, 0, 0.8f, 0.5f + 0.35f * dice.nextFloat(), 0, 1 };
 }
 void Ring::move (float dt)
 {
     words(); drawnMode = mode; chosen = proc.chosen; spin += dt * (0.05f + 0.25f * frenzy); shakeSeed += dt * 60;
+    arms.settle (now); for (int i = 0; i < octo::kDrums; ++i) for (int k = 0; k < 4; ++k) { if (i < octo::kArms) dips[(size_t) i].step (0, 32, 0.24f, dt / 4); else dips[(size_t) i].step (0, 11, 0.10f, dt / 4); }
     for (int i = 0; i < octo::kArms; ++i)
     {
         auto& f = fists[(size_t) i]; const auto& l = limbs[(size_t) i]; const float s = since (i), d = due (i);
@@ -160,13 +167,13 @@ void Ring::move (float dt)
         if (l.muted || l.empty) up = 0.75f;
         if (f.hold > 0) f.hold -= dt; else for (int k = 0; k < 4; ++k) f.lift.step (up, stiff, 0.42f, dt / 4);
         f.lift.x = juce::jlimit (0.0f, 2.6f, f.lift.x);
-        for (int k = 0; k < 4; ++k) { f.whip.step (f.lift.x, 19, 0.3f, dt / 4); f.dip.step (0, 32, 0.24f, dt / 4); }
+        for (int k = 0; k < 4; ++k) { f.whip.step (f.lift.x, 19, 0.3f, dt / 4); f.reach.step (arms.at[(size_t) i] == i ? 0.0f : 1.0f, 17, 0.8f, dt / 4); }
     }
     for (int k = 0; k < 4; ++k)
     {
         const float q = dt / 4, t = (float) now; duck.step (5 * std::sin (t * 2.3f), 17, 0.36f, q); sideways.step (9 * std::sin (t * 1.15f) * (1 - drowsy), 14, 0.42f, q); roll.step (0.020f * std::sin (t * 1.15f + 0.6f) + 0.06f * drowsy, 15, 0.36f, q);
         squash.step (0.010f * std::sin (t * 2.3f), 22, 0.30f, q); jump.step (0, 15, 0.45f, q); crabby.step (0, 14, 0.4f, q);
-        const bool bored = now - hitLast > 1.6; gazeX.step (over >= 0 && bored ? (drumX (over) - 560) / 34 : bored ? 7 * std::sin (t * 0.6f) : lookX, 26, 0.8f, q); gazeY.step (over >= 0 && bored ? 14.0f : bored ? 4.0f : lookY, 26, 0.8f, q);
+        const bool bored = now - hitLast > 1.6; gazeX.step (over >= 0 && bored ? (spot (over, drawnMode).x - 560) / 34 : bored ? 7 * std::sin (t * 0.6f) : lookX, 26, 0.8f, q); gazeY.step (over >= 0 && bored ? (over < octo::kArms ? 14.0f : -10.0f) : bored ? 4.0f : lookY, 26, 0.8f, q);
     }
     shake *= std::exp (-dt * 9); wince *= std::exp (-dt * 9);
     for (auto& s : sparks) if (s.age < s.life) { s.age += dt; s.v.y += (s.kind == 1 ? 900.0f : 1100.0f) * dt; s.at += s.v * dt; s.turn += dt * 9; }
@@ -180,7 +187,7 @@ AffineTransform Ring::body() const
 }
 P Ring::glove (int i, float& size, float& turn, float& flat) const
 {
-    const auto& f = fists[(size_t) i]; const auto& l = limbs[(size_t) i]; const int k = ring3 (i); const float side = i < 4 ? -1.0f : 1.0f, x = drumX (i), low = juce::jmin (1.0f, f.lift.x), high = juce::jmax (0.0f, f.lift.x - 1);
+    const auto& f = fists[(size_t) i]; const auto& l = limbs[(size_t) i]; const int k = ring3 (i); const float side = i < 4 ? -1.0f : 1.0f, x = gloveX (i), low = juce::jmin (1.0f, f.lift.x), high = juce::jmax (0.0f, f.lift.x - 1);
     static constexpr float guard[] { 432, 428, 414, 408 }, tired[] { 442, 436, 420, 410 }; const bool ledge = drawnMode == mixer;
     const float bobbing = 3 * std::sin ((float) now * 2.3f + (float) i * 1.7f) * (1 - drowsy), rest = ledge ? (k == 0 ? 402.0f : 386.0f) : mix (guard[k], tired[k], drowsy) + bobbing;
     const float land = 1.12f + 0.40f * l.power; size = ledge ? mix (1.12f + 0.12f * l.power, 0.93f, low) : mix (land, 1.0f, std::sqrt (low)) + 0.14f * high; turn = side * mix (0.0f, -0.10f, low) - side * 0.40f * high; flat = 1 - 0.20f * juce::jmax (0.0f, 1 - f.lift.x * 5) * l.power;
@@ -188,13 +195,20 @@ P Ring::glove (int i, float& size, float& turn, float& flat) const
 }
 void Ring::limb (juce::Graphics& g, int i, bool gloveOnly)
 {
-    const int k = ring3 (i); const float side = i < 4 ? -1.0f : 1.0f, x = drumX (i); float size, turn, flat; const P h = glove (i, size, turn, flat); const auto& f = fists[(size_t) i]; const auto b = body();
+    const int k = ring3 (i); const float side = i < 4 ? -1.0f : 1.0f, x = gloveX (i); float size, turn, flat; const P h = glove (i, size, turn, flat); const auto& f = fists[(size_t) i]; const auto b = body();
     const bool ledge = drawnMode == mixer, idle = limbs[(size_t) i].muted || limbs[(size_t) i].empty; const float swing = f.whip.x - 1, up = juce::jmax (0.0f, f.lift.x - 1);
     const bool lifted = k == 0 && (since (i) < 0.30f || up > 0.45f);         // the middle two come over the top only when they mean it
     const auto on = [&] (P p) { return p.transformedBy (b); };
+    if (const float r = juce::jlimit (0.0f, 1.0f, f.reach.x); r > 0.04f)       // an uppercut, for the cymbals: straight there, and back in its own time
+    {
+        const P there = hung (f.toward, drawnMode) + P (0, 84), at = P (mix (h.x, there.x, r), mix (h.y, there.y, r)); const float big = mix (size, 1.12f, r), lean = 0.12f * side * r, arc = std::sin (kPi * r);
+        if (gloveOnly) { gloveUp.draw (g, AffineTransform::scale (big * (at.x > 560 ? -1.0f : 1.0f), big).rotated (lean).translated (at), 1); return; }
+        const P d = at + P (-std::sin (lean), 1) * (44 * big), a = on ({ 560 + side * (k == 0 ? 70.0f : 120.0f), k == 0 ? 440.0f : 430.0f });
+        paintArm (g, a, { mix (a.x, d.x, 0.45f), a.y + 30 + 40 * arc }, d + P (-side * 10, 90 + 30 * arc), d, k == 0 ? 60.0f : 78.0f, 44); return;
+    }
     if (gloveOnly)
     {
-        const auto t = AffineTransform::scale (size * (x > 560 ? -1.0f : 1.0f), size * flat).rotated (turn + (f.lift.x < 0.4f ? f.spin * 0.4f : 0.0f)).translated (h);
+        const auto t = AffineTransform::scale (size * (x > 560 ? -1.0f : 1.0f), size * flat).rotated (turn + (f.lift.x < 0.4f ? spins[(size_t) i] * 0.4f : 0.0f)).translated (h);
         (k == 0 && ! lifted ? gloveUp : gloveDown).draw (g, t, 1); if (idle) { g.setColour (navy.withAlpha (0.45f)); g.fillEllipse (disc (h, 42 * size)); }
         return;
     }
@@ -205,7 +219,7 @@ void Ring::limb (juce::Graphics& g, int i, bool gloveOnly)
         else paintArm (g, { x + side * 46, 640 }, { x + side * 30, 580 }, { x, 540 }, { x, h.y + 40 }, 50, 44);
         return;
     }
-    static constexpr float from[] { 0, 446, 410, 372 }, fromL[] { 0, 410, 380, 350 }, top[] { 0, 300, 196, 150 }, topT[] { 0, 330, 300, 290 }, topL[] { 0, 300, 240, 200 }, out[] { 0, 190, 240, 330 };
+    static constexpr float from[] { 0, 446, 410, 372 }, fromL[] { 0, 410, 380, 350 }, top[] { 0, 316, 282, 276 }, topT[] { 0, 340, 318, 308 }, topL[] { 0, 300, 240, 200 }, out[] { 0, 190, 240, 330 };
     const float t = (ledge ? topL[k] : mix (top[k], topT[k], drowsy)) - 34 * swing;
     paintArm (g, on ({ 560 + side * 120, (ledge ? fromL[k] : from[k]) }), P (560 + side * out[k], t - 10 * (float) k + 10) + P (sideways.x, 0), { x + side * (8 + 26 * up), juce::jmin (t, wrist.y - 30) }, wrist);
 }
@@ -243,6 +257,14 @@ void Ring::sprites (float scale)
     }
     if (lettered == lettering) return;
     lettered = lettering; const Path barrel = shape ("M-64 0V80A64 17 0 0 0 64 80V0Z");
+    for (size_t i = octo::kArms; i < octo::kDrums; ++i) barrels[i] = sprite ({ -100, -62, 200, 124 }, scale, [&] (auto& g)
+    {
+        const auto& c = shades[i]; Path dish; dish.addEllipse (-90, -48, 180, 96);
+        cel (g, dish, c, { 0, -9 }, { 0, -3 }, 6, navy); g.setColour (c.shade.withAlpha (0.55f)); for (float q : { 78.0f, 64.0f }) g.drawEllipse (R (2 * q, 1.04f * q).withCentre ({ 0, -4 }), 2.5f);
+        Path shine; shine.startNewSubPath (-10, -8); shine.lineTo (-88, -30); shine.lineTo (-66, -44); shine.closeSubPath(); shine.startNewSubPath (10, -8); shine.lineTo (88, 12); shine.lineTo (70, 30); shine.closeSubPath(); { juce::Graphics::ScopedSaveState s (g); g.reduceClipRegion (dish); fill (g, shine, c.light.withAlpha (0.55f)); }
+        Path bell; bell.addEllipse (-27, -36, 54, 28); cel (g, bell, { c.light, c.base, white }, { 0, -5 }, { 0, -2 }, 4, navy); g.setColour (navy); g.fillEllipse (disc ({ 0, -25 }, 4));
+        const C w = lightWords ((int) i) ? white : navy; for (const auto& [from, up] : { std::pair { &names[i], -42.0f }, { &noteNames[i], -48.0f } }) { auto p = *from; p.applyTransform (AffineTransform::translation (0, up)); if (lightWords ((int) i)) stroke (g, p, navy, 5); fill (g, p, w); }
+    });
     for (int i = 0; i < octo::kArms; ++i) barrels[(size_t) i] = sprite ({ -74, -26, 148, 134 }, scale, [&] (auto& g)
     {
         const auto& c = shades[(size_t) i]; cel (g, barrel, c, { -20, 0 }, { -6, 0 }, 5, navy); g.setColour (c.light); g.drawLine (-55, 24, -55, 74, 6);
@@ -307,20 +329,33 @@ static void paintFace (juce::Graphics& g, int mode, P gaze, float wild, float ti
 }
 void Ring::bursts (juce::Graphics& g)
 {
-    for (int i = 0; i < octo::kArms; ++i)
+    for (int i = 0; i < octo::kDrums; ++i)
     {
-        const float s = since (i), v = limbs[(size_t) i].power; if (s > 0.24f || limbs[(size_t) i].muted) continue; const P c (drumX (i), drawnMode == mixer ? 372.0f : 428.0f);
-        if (s < 0.10f && drawnMode == fight) { const float a = (1 - s / 0.10f) * v; Path p; p.startNewSubPath (c.x - 10, 200); p.quadraticTo (c.x - 36, 330, c.x - 44, 440); p.lineTo (c.x + 44, 440); p.quadraticTo (c.x + 36, 330, c.x + 10, 200); p.closeSubPath(); g.setGradientFill (down (200, 440, { { 0, white.withAlpha (0.0f) }, { 1, white.withAlpha (0.9f * a) } })); g.fillPath (p); }
-        const float in = juce::jmin (1.0f, 0.62f + s / 0.05f), out = s < 0.10f ? 1.0f : 1 - (s - 0.10f) / 0.14f, big = (0.62f + 0.80f * v) * in * std::sqrt (juce::jmax (0.0f, out)) * (drawnMode == mixer ? 0.7f : 1.0f), t = fists[(size_t) i].spin;
+        const float s = since (i), v = limbs[(size_t) i].power; if (s > 0.24f || limbs[(size_t) i].muted) continue; const bool cymbal = i >= octo::kArms; float small = 1; const P c = cymbal ? hung (i, drawnMode, &small) + P (0, 40 * small) : P (gloveX (i), drawnMode == mixer ? 372.0f : 428.0f);
+        if (s < 0.10f && drawnMode == fight && ! cymbal) { const float a = (1 - s / 0.10f) * v; Path p; p.startNewSubPath (c.x - 10, 200); p.quadraticTo (c.x - 36, 330, c.x - 44, 440); p.lineTo (c.x + 44, 440); p.quadraticTo (c.x + 36, 330, c.x + 10, 200); p.closeSubPath(); g.setGradientFill (down (200, 440, { { 0, white.withAlpha (0.0f) }, { 1, white.withAlpha (0.9f * a) } })); g.fillPath (p); }
+        const float in = juce::jmin (1.0f, 0.62f + s / 0.05f), out = s < 0.10f ? 1.0f : 1 - (s - 0.10f) / 0.14f, big = (0.62f + 0.80f * v) * in * std::sqrt (juce::jmax (0.0f, out)) * (drawnMode == mixer ? 0.7f : cymbal ? (small < 1 ? 0.42f : 0.8f) : 1.0f), t = spins[(size_t) i];
         for (int a = 0; a < 12; ++a) { const float q = -kPi * ((float) a + 0.5f) / 12 + t * 0.3f, fly = 1 + 1.4f * s; const P way (std::cos (q), 0.78f * std::sin (q)); if (const auto tip = c + way * (170 * big * fly); std::abs (tip.x - 560) < 190 && tip.y < 440) continue;       /* not across the face */ g.setColour (white.withAlpha (juce::jlimit (0.0f, 1.0f, out))); g.drawLine ({ c + way * (100 * big * fly), c + way * ((136 + (float) (a % 3) * 18) * big * fly) }, 6.0f - (float) (a % 2) * 2); }
         const auto o = star (c, 104 * big, 11, t); fill (g, o, C (0xffff7a00)); stroke (g, o, line, 6); fill (g, star (c, 84 * big, 11, t + 0.1f), yellow); fill (g, star (c, 58 * big, 9, t + 0.2f), white);
+    }
+}
+void Ring::cymbals (juce::Graphics& g)        // on chains from the lights
+{
+    for (int i = octo::kArms; i < octo::kDrums; ++i)
+    {
+        const auto n = (size_t) i; float size; const P at = hung (i, drawnMode, &size); const float swing = juce::jlimit (-0.5f, 0.5f, dips[n].x), lean = i == octo::kRideDrum ? -0.10f : 0.10f; const P c = at + P (swing * 26, -std::abs (swing) * 14) * size;
+        const auto t = AffineTransform::scale (size).rotated (lean + swing).translated (c); const P bell = P (0, -34).transformedBy (t);
+        { Path chain; chain.startNewSubPath (at.x, 88); chain.lineTo (bell); stroke (g, chain, navy, 9 * size); g.setColour (gold); const float l = bell.getDistanceFrom ({ at.x, 88 }); for (float q = 4; q < l; q += 11 * size) g.fillEllipse (disc (P (at.x, 88) + (bell - P (at.x, 88)) * (q / l), 3.6f * size)); }
+        const auto dish = [&] (float grow) { Path p; p.addEllipse (-90 - grow, -48 - grow, 180 + 2 * grow, 96 + 2 * grow); p.applyTransform (t); return p; };
+        if (i == chosen) stroke (g, dish (4), yellow, 13 * size); barrels[n].draw (g, t); if (i == over && i != chosen) stroke (g, dish (2), white, 5 * size);
+        if (limbs[n].muted || limbs[n].empty) fill (g, dish (2), navy.withAlpha (0.55f));
+        if (const float s = since (i); s < 0.30f && ! limbs[n].muted) { const float q = s / 0.30f; stroke (g, dish (46 * q), shades[n].light.withAlpha (1 - q), 7 * (1 - q) + 1); }
     }
 }
 void Ring::drums (juce::Graphics& g)
 {
     for (int i = 0; i < octo::kArms; ++i)
     {
-        const auto n = (size_t) i; const float x = drumX (i), dip = juce::jlimit (-8.0f, 15.0f, fists[n].dip.x), fat = 1 + dip * 0.006f; g.setColour (navy.withAlpha (0.45f)); g.fillEllipse (x - 70, 564, 140, 28);
+        const auto n = (size_t) i; const float x = drumX (i), dip = juce::jlimit (-8.0f, 15.0f, dips[n].x), fat = 1 + dip * 0.006f; g.setColour (navy.withAlpha (0.45f)); g.fillEllipse (x - 70, 564, 140, 28);
         const auto t = AffineTransform::scale (fat, 1 - dip * 0.003f).translated (x, 486 + dip); if (i == chosen) chosenDrum.draw (g, t); barrels[n].draw (g, t); if (i == over && i != chosen) { g.setColour (white); g.drawEllipse (R (134 * fat, 38).withCentre ({ x, 486 + dip }), 5); }
         if (limbs[n].muted || limbs[n].empty) { Path p = shape ("M-66 0A66 19 0 0 1 66 0V80A64 17 0 0 1 -66 80Z"); p.applyTransform (t); fill (g, p, navy.withAlpha (0.55f)); }
         if (const float s = since (i); s < 0.25f && ! limbs[n].muted) { const float q = s / 0.25f; g.setColour (shades[n].light.withAlpha (1 - q)); g.drawEllipse (R (134 + 90 * q, 38 + 30 * q).withCentre ({ x, 486 + dip }), 7 * (1 - q) + 1); }
@@ -341,8 +376,8 @@ void Ring::draw (juce::Graphics& g)
         juce::Graphics::ScopedSaveState s (g); g.addTransform (b); head.draw (g); paintFace (g, drawnMode, { gazeX.x, gazeY.x }, frenzy, drowsy, blink, wince, (float) now);
         if (drowsy > 0.6f) for (int i = 0; i < 3; ++i) { const float t = std::fmod ((float) now * 0.5f + (float) i * 0.37f, 1.0f); drop (g, P (i == 0 ? 420.0f : i == 1 ? 690.0f : 436.0f, (i == 0 ? 212.0f : i == 1 ? 330.0f : 360.0f) + 46 * t * t), 1 - 0.3f * t); }
     }
-    if (drawnMode == fight) for (int i : { 3, 4 }) limb (g, i, false);
-    bursts (g);
+    if (! aside) for (int i : { 3, 4 }) if (drawnMode == fight || fists[(size_t) i].reach.x > 0.04f) limb (g, i, false);
+    cymbals (g); bursts (g);
     if (drawnMode != mixer) drums (g);
     for (const auto& s : sparks) if (s.age < s.life) { const float left = 1 - s.age / s.life; if (s.kind == 1) drop (g, s.at, s.size); else { const auto p = star (s.at, s.size * (0.4f + left), 4, s.turn); fill (g, p, left > 0.5f ? white : yellow); } }
     if (aside)
@@ -374,14 +409,14 @@ static void bigWords (juce::Graphics& g, const String& s, juce::Rectangle<int> r
 static void words (juce::Graphics& g, const juce::Component& c, const String& s, juce::Rectangle<int> r, float size, C col, bool bold = false, juce::Justification j = juce::Justification::centredLeft) { g.setColour (col); g.setFont (look::wordsOf (c, size, bold)); g.drawFittedText (s, r, j, 1, 0.75f); }
 
 // ---------- a channel of the mixer ----------
-Channel::Channel (SkinView& v, int a) : view (v), arm (a), through (v.proc, OctoPunchProcessor::armId (a, "through"), "What this arm alone is played through")
+Channel::Channel (SkinView& v, int a) : view (v), arm (a), through (v.proc, OctoPunchProcessor::armId (a, "through"), "What this drum alone is played through")
 {
     setTitle (octo::arms()[(size_t) a].name); const auto id = [a] (const char* s) { return OctoPunchProcessor::armId (a, s); };
-    auto* f = ctls.add (new Ctl (v, id ("level"), "LEVEL", "How loud this arm is. Double-click for 0 dB.", Ctl::fader)); f->value.setJustificationType (juce::Justification::centred); f->valueSize = 17;
+    auto* f = ctls.add (new Ctl (v, id ("level"), "LEVEL", "How loud this drum is. Double-click for 0 dB.", Ctl::fader)); f->value.setJustificationType (juce::Justification::centred); f->valueSize = 17;
     for (const auto& s : { KnobSpec { "echo", "ECHO", "How much goes to the echo" }, { "cave", "CAVE", "How much goes to the cave" }, { "smash", "SMASH", "How much goes to the smasher, which puts a flattened copy underneath" }, { "pan", "PAN", "Left or right" } }) ctls.add (new Ctl (v, id (s.id), s.label, s.tip));
     for (auto* c : ctls) { c->arm = a; c->words = white; c->nameSize = 17; addAndMakeVisible (c); }
-    f->place ({}, { 5, 50, 54, 206 }, { 3, 256, 60, 20 }); for (int j = 1; j < 5; ++j) { const int y = 2 + j * 50 - 2; ctls[j]->valueSize = 15; ctls[j]->value.setVisible (false); ctls[j]->place ({ 64, y, 64, 20 }, { 62, y + 21, 64, 22 }, { 62, y + 21, 1, 1 }); }
-    addAndMakeVisible (through); through.setBounds (6, 281, 118, 29); for (auto [s, n] : { std::pair { &mute, "mute" }, { &solo, "solo" } }) { s->attach (*v.proc.apvts.getParameter (id (n))); addAndMakeVisible (s); } mute.setBounds (6, 316, 57, 34); solo.setBounds (67, 316, 57, 34);
+    f->place ({}, { 3, 50, 46, 206 }, { 5, 256, 100, 20 }); for (int j = 1; j < 5; ++j) { const int y = 2 + j * 50 - 2; ctls[j]->valueSize = 15; ctls[j]->value.setVisible (false); ctls[j]->place ({ 53, y, 56, 20 }, { 51, y + 21, 56, 22 }, { 51, y + 21, 1, 1 }); }
+    addAndMakeVisible (through); through.setBounds (5, 281, 100, 29); for (auto [s, n] : { std::pair { &mute, "mute" }, { &solo, "solo" } }) { s->attach (*v.proc.apvts.getParameter (id (n))); addAndMakeVisible (s); } mute.setBounds (5, 316, 49, 34); solo.setBounds (56, 316, 49, 34);
 }
 void Channel::look_()
 {
@@ -391,8 +426,8 @@ void Channel::look_()
 void Channel::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (2); g.setColour (C (chosen || dropping ? 0xff3b52b8 : 0xff23327e)); g.fillRoundedRectangle (r, 9); g.setColour (chosen ? yellow : night); g.drawRoundedRectangle (r, 9, chosen ? 4.0f : 3.0f);
-    Path top; top.addRoundedRectangle (6, 6, 118, 38, 7); cel (g, top, shades[(size_t) arm], { -14, -8 }, { -4, -1 }, 3, navy);
-    const auto n = dropping ? String ("DROP IT") : String (octo::arms()[(size_t) arm].name); const juce::Rectangle<int> w (8, 6, 114, 38); g.setFont (FightLook::title (18)); if (lightWords (arm)) { g.setColour (navy); g.drawText (n, w.translated (0, 2), juce::Justification::centred, false); } g.setColour (lightWords (arm) ? white : navy); g.drawText (n, w, juce::Justification::centred, false);
+    Path top; top.addRoundedRectangle (6, 6, 98, 38, 7); cel (g, top, shades[(size_t) arm], { -14, -8 }, { -4, -1 }, 3, navy);
+    const auto n = dropping ? String ("DROP IT") : String (octo::arms()[(size_t) arm].name); const juce::Rectangle<int> w (7, 6, 96, 38); g.setFont (FightLook::title (16.5f)); if (lightWords (arm)) { g.setColour (navy); g.drawText (n, w.translated (0, 2), juce::Justification::centred, false); } g.setColour (lightWords (arm) ? white : navy); g.drawText (n, w, juce::Justification::centred, false);
 }
 void Channel::mouseDown (const juce::MouseEvent& e) { view.board.choose (arm); view.board.grabKeyboardFocus(); if (e.mods.isPopupMenu()) view.board.show (view.board.armMenu (arm), *this); else if (e.y < 48) view.proc.engine.tap (arm, 0.85f); }
 void Channel::filesDropped (const juce::StringArray& s, int, int) { dropping = false; repaint(); view.board.choose (arm); const auto f = asFiles (s); if (anySound (f)) view.proc.load (arm, f, false); else view.proc.loadHeap (f); }
@@ -419,7 +454,7 @@ void Bill::look_()
         const auto add = [&] (const String& name, const String& w, std::function<void()> go) { auto* r = rows.add (new Row (name, w)); list.addAndMakeVisible (r); r->onClick = std::move (go); };
         const auto& f = octo::factoryKitNames(); for (int i = 0; i < f.size(); ++i) add (f[i], what[juce::jmin (i, 4)], [this, i] { view.proc.loadFactory (i); });
         for (const auto& m : mine) add (m, "One of yours", [this, m] { view.proc.loadKitFile (OctoPunchProcessor::kitFile (m)); });
-        add ("My folder", "Eight sounds picked from your samples", [this] { view.board.reroll (-1); });
+        add ("My folder", "Ten sounds picked from your samples", [this] { view.board.reroll (-1); });
         list.setSize (486, rows.size() * 98); for (int i = 0; i < rows.size(); ++i) rows[i]->setBounds (0, i * 98, 486, 92);
     }
     for (auto* r : rows) { r->on = r->getName() == now; r->repaint(); } repaint();
@@ -428,7 +463,7 @@ void Bill::Row::paintButton (juce::Graphics& g, bool over, bool down)
 {
     Path p; p.addQuadrilateral (14, 3, (float) getWidth() - 3, 3, (float) getWidth() - 14, (float) getHeight() - 3, 3, (float) getHeight() - 3); if (on || down) g.setGradientFill (power (0, (float) getHeight())); else g.setColour (C (over ? 0xff3b52b8 : 0xff23327e)); g.fillPath (p); stroke (g, p, on || hasKeyboardFocus (true) ? white : night, 4);
     const C c = on || down ? navy : white; g.setColour (c); g.setFont (FightLook::title (22)); g.drawFittedText (getName().toUpperCase(), 26, 8, getWidth() - (on ? 90 : 50), 32, juce::Justification::centredLeft, 1, 0.7f); words (g, *this, what, { 24, 40, getWidth() - 90, 26 }, 20, c);
-    for (int q = 0; q < octo::kArms; ++q) { const R r (22.0f + (float) q * 18, 70, 15, 10); g.setColour (shades[(size_t) q].base); g.fillRect (r); g.setColour (navy); g.drawRect (r, 1.5f); } if (on) words (g, *this, "IN", { getWidth() - 70, 30, 44, 32 }, 28, navy, true, juce::Justification::centred);
+    for (int q = 0; q < octo::kDrums; ++q) { const R r (22.0f + (float) q * 18, 70, 15, 10); g.setColour (shades[(size_t) q].base); g.fillRect (r); g.setColour (navy); g.drawRect (r, 1.5f); } if (on) words (g, *this, "IN", { getWidth() - 70, 30, 44, 32 }, 28, navy, true, juce::Justification::centred);
 }
 void Bill::paint (juce::Graphics& g)
 {
@@ -437,14 +472,14 @@ void Bill::paint (juce::Graphics& g)
 void Bill::paintOverChildren (juce::Graphics& g)
 {
     if (! g.getClipBounds().intersects (juce::Rectangle<int> (0, 672, 540, 128))) return;
-    int sounds_ = 0, drums = 0; for (int i = 0; i < octo::kArms; ++i) if (const auto t = view.proc.takes (i)) { ++drums; sounds_ += t->list.size(); }
+    int sounds_ = 0, drums = 0; for (int i = 0; i < octo::kDrums; ++i) if (const auto t = view.proc.takes (i)) { ++drums; sounds_ += t->list.size(); }
     bigWords (g, now.toUpperCase(), { 24, 682, 500, 56 }, 40, navy, C (0xffffd91c), 0); words (g, *this, String (drums) + (drums == 1 ? " drum, " : " drums, ") + String (sounds_) + (sounds_ == 1 ? " sound" : " sounds"), { 26, 742, 480, 34 }, 26, navy);
 }
 
 // ---------- the skin ----------
 Fight::Fight (Board& b) : SkinView (b), ring (b), bill (*this)
 {
-    addAndMakeVisible (ring); addAndMakeVisible (press); addChildComponent (bill); for (int i = 0; i < octo::kArms; ++i) addChildComponent (channels.add (new Channel (*this, i)));
+    addAndMakeVisible (ring); addAndMakeVisible (press); addChildComponent (bill); for (int i = 0; i < octo::kDrums; ++i) addChildComponent (channels.add (new Channel (*this, i)));
     int x = 10; for (auto [n, tip] : { std::pair { "FIGHT", "The drummer, and what is done to the chosen sound" }, { "SOUND", "The chosen sound itself: its sample, its notes and how it plays" }, { "MIXER", "Everybody at once" }, { "EFFECTS", "The echo, the cave and the smasher" }, { "KIT", "The whole kit, and what it's played through" } })
     { const int w = String (n) == "EFFECTS" ? 88 : String (n) == "KIT" ? 58 : 76; tab (n, tip, tabs.size()).setBounds (x, 60, w, 34); x += w + 3; }
     press.setTooltip ("Work on this sound"); press.onClick = [this] { turnTo (soundPage); }; press.setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -458,7 +493,7 @@ void Fight::layOut()
     ring.setMode (page == mixerPage ? Ring::mixer : page == soundPage ? Ring::sound : Ring::fight); ring.setBounds (0, Ring::kTop, Ring::W, page == mixerPage ? 312 : Ring::H); ring.setVisible (true); ring.toBack();
     put (prev, 404, 60, 28, 34); put (name, 434, 60, 150, 34); put (next, 586, 60, 28, 34); put (build, 622, 60, 70, 34); put (shuffle, 694, 60, 86, 34); put (folder, 782, 60, 78, 34); put (save, 862, 60, 58, 34); put (undo, 922, 60, 60, 34); put (skin, 984, 60, 56, 34); put (more, 1042, 60, 66, 34);
     const auto bar = [&] (Ctl& c, int col, int row) { const int bx = 334 + col * 262, y = 609 + row * 46; put (c, { bx, y, 84, 32 }, { bx + 84, y, 96, 32 }, { bx + 180, y, 66, 32 }); };
-    if (page == mixerPage) { for (int i = 0; i < octo::kArms; ++i) put (*channels[i], juce::roundToInt (Ring::drumX (i)) - 65, 440, 130, 356); return; }
+    if (page == mixerPage) { for (int i = 0; i < octo::kDrums; ++i) put (*channels[i], Ring::channelX (i), 440, 110, 356); return; }
     if (page == ringPage || page == soundPage) for (int i = 0; i < 12; ++i) bar (*knobs[i], i / 4, i % 4);
     if (page == ringPage) put (press, 0, 596, 280, 204);
     if (page == soundPage)

@@ -90,7 +90,7 @@ bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, St
         return ref;
     };
 
-    for (int i = 0; i < kArms; ++i)
+    for (int i = 0; i < kDrums; ++i)
     {
         const auto& slot = kit.slots[(size_t) i]; const auto& arm = arms()[(size_t) i];
         juce::Array<var> samples;
@@ -128,7 +128,7 @@ bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, St
             instruments.add (ins);
         }
 
-    auto mine = object ({ { "version", 1 }, { "values", toVar (kit.values) } });
+    auto mine = object ({ { "version", 2 }, { "values", toVar (kit.values) } });
     if (forProject) in (mine).setProperty ("project", kit.project);
     const auto name = tidyName (kit.name);
     auto body = object ({ { "name", name.isEmpty() ? String ("Untitled") : name } });
@@ -175,13 +175,14 @@ static var fromBreakery (const var& bundle, const var& doc)
 }
 
 // slopfactory-core's mapKit(): same role first, then the next best thing. Nobody plays two instruments.
-static void whoPlaysWhat (const juce::Array<var>& instruments, std::array<int, kArms>& out, std::vector<bool>& used)
+static void whoPlaysWhat (const juce::Array<var>& instruments, std::array<int, kDrums>& out, std::vector<bool>& used)
 {
     const auto usable = [&] (int j) { const auto* s = instruments[j]["samples"].getArray(); return ! used[(size_t) j] && s != nullptr && ! s->isEmpty(); };
     const auto give = [&] (size_t arm, const String& role) { for (int j = 0; j < instruments.size() && out[arm] < 0; ++j) if (usable (j) && instruments[j]["role"].toString() == role) { out[arm] = j; used[(size_t) j] = true; } };
-    for (size_t i = 0; i < kArms; ++i) give (i, arms()[i].role);
-    for (size_t i = 0; i < kArms; ++i) for (const auto& role : juce::StringArray::fromTokens (arms()[i].accepts, " ", "")) give (i, role);
+    for (size_t i = 0; i < kDrums; ++i) give (i, arms()[i].role);
+    for (size_t i = 0; i < kDrums; ++i) for (const auto& role : juce::StringArray::fromTokens (arms()[i].accepts, " ", "")) give (i, role);
     // Anything left over goes to whoever is still sitting idle: better the wrong drum than no drum.
+    // But not a cymbal: a tom would then turn up wherever the ride was.
     for (size_t i = 0; i < kArms; ++i) for (int j = 0; j < instruments.size() && out[i] < 0; ++j) if (usable (j)) { out[i] = j; used[(size_t) j] = true; }
 }
 
@@ -237,20 +238,22 @@ std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProje
     bags->description = clean (body["description"], 2000);
     if (const auto e = withoutOurs (body)["ext"]; e.isObject()) bags->ext = e;
 
-    std::array<int, kArms> plays; plays.fill (-1);
+    std::array<int, kDrums> plays; plays.fill (-1);
     std::vector<bool> used ((size_t) instruments->size(), false);
     const auto filled = [&] (int j) { const auto* l = (*instruments)[j]["samples"].getArray(); return l != nullptr && ! l->isEmpty(); };
+    const bool older = (int) mine["version"] < 2;       // from when there were eight drums
     if (kit->ours)
         for (int j = 0; j < instruments->size(); ++j)
         {
             const var note = (*instruments)[j]["ext"][kApp], a = note["arm"];
-            if ((a.isInt() || a.isInt64() || a.isDouble()) && juce::isPositiveAndBelow ((int) a, kArms) && plays[(size_t) (int) a] < 0) { plays[(size_t) (int) a] = j; used[(size_t) j] = true; }
+            if ((a.isInt() || a.isInt64() || a.isDouble()) && juce::isPositiveAndBelow ((int) a, kDrums) && plays[(size_t) (int) a] < 0) { plays[(size_t) (int) a] = j; used[(size_t) j] = true; }
+            else if (const auto role = (*instruments)[j]["role"].toString(); older && ! forProject && (role == "ride" || role == "crash")) continue;        // there was nobody to play it then
             else if ((bool) note["spare"]) used[(size_t) j] = true;      // put to one side on purpose
         }
     // Everything, if it's somebody else's kit; if it's ours, only what somebody has added to it since.
     auto idle = plays; for (auto& p : idle) if (p >= 0 && ! filled (p)) p = -1;
     whoPlaysWhat (*instruments, idle, used);
-    for (size_t i = 0; i < kArms; ++i) if (idle[i] >= 0) plays[i] = idle[i];
+    for (size_t i = 0; i < kDrums; ++i) if (idle[i] >= 0) plays[i] = idle[i];
 
     // Other people's choke groups can be called anything. Here there are four.
     juce::StringArray groups; for (const auto& ins : *instruments) if (const auto g = ins["choke"]["group"].toString(); g.isNotEmpty()) groups.addIfNotAlreadyThere (g);
@@ -293,7 +296,7 @@ std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProje
         return true;
     };
 
-    for (size_t i = 0; i < kArms; ++i)
+    for (size_t i = 0; i < kDrums; ++i)
     {
         if (plays[i] < 0) continue;
         const var ins = (*instruments)[plays[i]]; const var note = ins["ext"][kApp];

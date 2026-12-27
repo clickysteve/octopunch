@@ -14,7 +14,7 @@ static std::vector<std::pair<int, juce::String>> lanes()
     for (const auto& l : juce::StringArray::fromLines (src)) if (l.contains ("{") && l.contains ("\"")) out.push_back ({ l.fromFirstOccurrenceOf ("{", false, false).getIntValue(), l.fromFirstOccurrenceOf ("\"", false, false).upToFirstOccurrenceOf ("\"", false, false) });
     return out;
 }
-static std::map<int, int> armFor() { std::map<int, int> m; for (int i = 0; i < octo::kArms; ++i) { m[octo::arms()[(size_t) i].note] = i; m[octo::arms()[(size_t) i].also] = i; } return m; }
+static std::map<int, int> armFor() { std::map<int, int> m; for (int i = 0; i < octo::kDrums; ++i) { m[octo::arms()[(size_t) i].note] = i; m[octo::arms()[(size_t) i].also] = i; } return m; }
 
 static void everyLane()
 {
@@ -33,16 +33,16 @@ static void plays()
     auto seq = std::make_unique<Sequencer> (*project); seq->prepareToPlay (48000);
     OctoPunchProcessor p; p.setPlayConfigDetails (0, 2, 48000, 256); p.prepareToPlay (48000, 256);
     Head ph; juce::MidiBuffer midi, in; juce::AudioBuffer<float> b (2, 256); std::map<int, int> played; float loud = 0; int late = 0;
-    std::array<juce::uint32, octo::kArms> was {}; for (size_t i = 0; i < octo::kArms; ++i) was[i] = p.engine.seen[i].hits;
+    std::array<juce::uint32, octo::kDrums> was {}; for (size_t i = 0; i < octo::kDrums; ++i) was[i] = p.engine.seen[i].hits;
     for (juce::int64 t = 0; t < 48000 * 2 - 256; t += 256)       // one bar at 120
     {
         ph.ppq = (double) t / 24000; midi.clear(); in.clear(); seq->setCurrentBlockIndex (0); seq->processBlock (midi, 256, &ph, 0, false, in, nullptr);
         for (const auto m : midi) if (m.getMessage().isNoteOn()) { ++played[m.getMessage().getNoteNumber()]; late += m.samplePosition < 0 || m.samplePosition >= 256; }
         b.clear(); p.processBlock (b, midi); loud = juce::jmax (loud, b.getMagnitude (0, 256));
     }
-    std::array<int, octo::kArms> wanted {}; for (auto [note, n] : played) if (arm.count (note)) wanted[(size_t) arm.at (note)] += n;
+    std::array<int, octo::kDrums> wanted {}; for (auto [note, n] : played) if (arm.count (note)) wanted[(size_t) arm.at (note)] += n;
     for (const auto& [note, name] : all) CHECK (played[note] >= 1);
-    for (size_t i = 0; i < octo::kArms; ++i) { NEAR (p.engine.seen[i].hits.load() - was[i], wanted[i], 0); CHECK (wanted[i] > 0); }
+    for (size_t i = 0; i < octo::kDrums; ++i) { NEAR (p.engine.seen[i].hits.load() - was[i], wanted[i], 0); CHECK (wanted[i] > 0); }
     CHECK (loud > 0.1f); CHECK (late == 0); NEAR (p.engine.strayNote.load(), octo::kNoNote, 0);
 }
 static void profile()

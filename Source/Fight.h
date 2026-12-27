@@ -24,22 +24,25 @@ public:
     ~Ring() override { stopPainting(); }
     void setMode (Mode m) { mode = m; }
     int drumAt (juce::Point<float>) const override; float middle (int, juce::Point<float>) const override;
-    static float drumX (int i) { return 78.0f + (float) i * 138; }
+    static float drumX (int i) { return 78.0f + (float) i * 138; }                                       // the eight barrels
+    static int channelX (int i) { return i == octo::kRideDrum ? 10 : i == octo::kCrashDrum ? 1000 : 120 + i * 110; }      // on the mixer, the cymbals are at the ends, as they hang
     static void poster (juce::Graphics&);         // flexing, for the bill
 private:
-    struct Fist { Spring lift, whip, dip; float hold = 0, spin = 0; };
+    struct Fist { Spring lift, whip, reach; float hold = 0; int toward = octo::kRideDrum; };        // reach: from its own drum, 0, up to a cymbal, 1
     struct Spark { juce::Point<float> at, v; float age = 1, life = 1, size = 0, turn = 0; int kind = 0; };       // 0 a chip of light, 1 a drop of sweat
     struct Flash { juce::Point<float> at; float age = 1; };
     void strike (int, float) override; void move (float) override; void draw (juce::Graphics&) override;
     void words();                                 // the lettering on the drums, as shapes: made here, on the message thread, for the painter to fill in
-    void sprites (float scale); void arena (juce::Graphics&); void drums (juce::Graphics&); void bursts (juce::Graphics&); void crab (juce::Graphics&);
+    void sprites (float scale); void arena (juce::Graphics&); void drums (juce::Graphics&); void cymbals (juce::Graphics&); void bursts (juce::Graphics&); void crab (juce::Graphics&);
     void limb (juce::Graphics&, int arm, bool gloveOnly); juce::Point<float> glove (int arm, float& size, float& turn, float& flat) const;
+    float gloveX (int arm) const { return drawnMode == mixer ? (float) channelX (arm) + 55 : drumX (arm); }
+    static juce::Point<float> hung (int drum, int mode, float* size = nullptr); juce::Point<float> spot (int drum, int mode) const;       // where a cymbal is; where any drum is
     juce::AffineTransform body() const;
-    std::array<Fist, octo::kArms> fists; std::array<Spark, 90> sparks; size_t nextSpark = 0; std::array<Flash, 14> flashes; size_t nextFlash = 0;
+    std::array<Fist, octo::kArms> fists; std::array<Spring, octo::kDrums> dips; std::array<float, octo::kDrums> spins {}; octo::Reach arms; std::array<Spark, 90> sparks; size_t nextSpark = 0; std::array<Flash, 14> flashes; size_t nextFlash = 0;
     Spring duck, sideways, roll, squash, jump, gazeX, gazeY, crabby; float lookX = 0, lookY = 6, shake = 0, wince = 0, spin = 0, flashOwed = 0; double shakeSeed = 0;
     std::atomic<int> mode { fight }; int drawnMode = fight, chosen = 0;
-    std::array<int, octo::kArms> notes {}; std::array<juce::Path, octo::kArms> names, noteNames; int lettering = 0, lettered = -1;
-    float spriteScale = 0; std::array<Sprite, 4> calm; Sprite crowdRed, matHot, head, gloveDown, gloveUp, chosenDrum, screen; std::array<Sprite, octo::kArms> barrels;
+    std::array<int, octo::kDrums> notes {}; std::array<juce::Path, octo::kDrums> names, noteNames; int lettering = 0, lettered = -1;
+    float spriteScale = 0; std::array<Sprite, 4> calm; Sprite crowdRed, matHot, head, gloveDown, gloveUp, chosenDrum, screen; std::array<Sprite, octo::kDrums> barrels;
 };
 
 struct Channel : juce::Component, juce::FileDragAndDropTarget, juce::SettableTooltipClient

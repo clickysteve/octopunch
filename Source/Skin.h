@@ -6,7 +6,7 @@ namespace skins
 {
 enum { underTheSea, fightNight, sheetTangerine, sheetRed, sheetColours, kSkins };
 const juce::StringArray& names();
-int load();                 // the one that was chosen last, in any window
+int load();                 // the one that was chosen last, in any window; Fight Night until somebody chooses
 void save (int);
 std::unique_ptr<look::Look> look (int);             // what the shared controls wear
 std::unique_ptr<SkinView> make (int, Board&);       // null for Under the Sea, which is the Board itself
@@ -55,7 +55,7 @@ protected:
     virtual void strike (int arm, float velocity) = 0; virtual void move (float dt) = 0;
     float due (int arm) const;          // seconds until the next hit, if this arm is keeping time; otherwise 99
     float since (int arm) const { return (float) juce::jmin (99.0, now - limbs[(size_t) arm].last); }
-    Board& board; OctoPunchProcessor& proc; std::array<Limb, octo::kArms> limbs; juce::Random dice { 8 };
+    Board& board; OctoPunchProcessor& proc; std::array<Limb, octo::kDrums> limbs; juce::Random dice { 8 };
     double now = 0, hitLast = -100, blinkAt = 2; float heat = 0, frenzy = 0, drowsy = 0, blink = 0; std::atomic<int> over { -1 };
 private:
     int newsSeen = 0, strayShown = octo::kNoNote; double newsAt = -100; juce::String news;

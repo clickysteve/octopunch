@@ -19,7 +19,7 @@ struct Baggage
 {
     juce::String description;
     juce::var ext;                              // the kit's own, from other applications
-    std::array<juce::var, kArms> from;          // the instrument in the file that each arm was given
+    std::array<juce::var, kDrums> from;          // the instrument in the file that each arm was given
     std::vector<Spare> spares;
 };
 
@@ -27,7 +27,7 @@ struct Kit
 {
     struct Slot { Takes::Ptr takes; Values values; };
     juce::String name;
-    std::array<Slot, kArms> slots;
+    std::array<Slot, kDrums> slots;
     Values values;                  // the macros
     std::shared_ptr<const Baggage> baggage;     // may be null
     juce::var project;              // only in a DAW project: notes, outputs and so on

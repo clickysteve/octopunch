@@ -30,19 +30,19 @@ struct Rig
     explicit Rig (double r = 48000) : rate (r)
     {
         e.prepare (r); s.master.limit = false;
-        for (int i = 0; i < kArms; ++i) { auto& a = s.arm[(size_t) i]; a.note = arms()[(size_t) i].note; a.also = arms()[(size_t) i].also; a.velocity = 0; }
+        for (int i = 0; i < kDrums; ++i) { auto& a = s.arm[(size_t) i]; a.note = arms()[(size_t) i].note; a.also = arms()[(size_t) i].also; a.velocity = 0; }
     }
     // Plays the notes ({sample, note, velocity}; velocity 0 lets go) in blocks of `block`.
     struct Note { int at, note; float v; int channel = 1; };
-    juce::AudioBuffer<float> play (int n, std::vector<Note> notes, int block = 256, std::array<bool, kArms> own = {})
+    juce::AudioBuffer<float> play (int n, std::vector<Note> notes, int block = 256, std::array<bool, kDrums> own = {})
     {
-        juce::AudioBuffer<float> out (2 + 2 * kArms, n); out.clear(); juce::MidiBuffer m; m.ensureSize (4096);
+        juce::AudioBuffer<float> out (2 + 2 * kDrums, n); out.clear(); juce::MidiBuffer m; m.ensureSize (4096);
         for (int at = 0; at < n; at += block)
         {
             const int c = juce::jmin (block, n - at); m.clear();
             for (auto& x : notes) if (x.at >= at && x.at < at + c) m.addEvent (x.v > 0 ? juce::MidiMessage::noteOn (x.channel, x.note, x.v) : juce::MidiMessage::noteOff (x.channel, x.note), x.at - at);
-            std::array<std::array<float*, 2>, kArms> buses {};
-            for (int i = 0; i < kArms; ++i) if (own[(size_t) i]) buses[(size_t) i] = { out.getWritePointer (2 + 2 * i, at), out.getWritePointer (3 + 2 * i, at) };
+            std::array<std::array<float*, 2>, kDrums> buses {};
+            for (int i = 0; i < kDrums; ++i) if (own[(size_t) i]) buses[(size_t) i] = { out.getWritePointer (2 + 2 * i, at), out.getWritePointer (3 + 2 * i, at) };
             watching = true; e.process (m, out.getWritePointer (0, at), out.getWritePointer (1, at), buses, c, s); watching = false;
         }
         return out;
@@ -66,13 +66,21 @@ static void timing()
 }
 static void notes()
 {
-    Rig r; for (int i = 0; i < kArms; ++i) r.e.shelf.put (i, takes ({ flat (0.3f) }));
-    std::array<bool, kArms> own; own.fill (true); for (auto& a : r.s.arm) a.ownOut = true;
-    for (int i = 0; i < kArms; ++i) for (int n : { arms()[(size_t) i].note, arms()[(size_t) i].also })
+    Rig r; for (int i = 0; i < kDrums; ++i) r.e.shelf.put (i, takes ({ flat (0.3f) }));
+    std::array<bool, kDrums> own; own.fill (true); for (auto& a : r.s.arm) a.ownOut = true;
+    for (int i = 0; i < kDrums; ++i) for (int n : { arms()[(size_t) i].note, arms()[(size_t) i].also })
     {
+        const int whose = n == 51 ? kRideDrum : n == 49 ? kCrashDrum : i;       // OPEN and FX leave these alone when there is a ride and a crash
         r.e.reset(); const auto b = r.play (512, { { 0, n, 1 } }, 256, own);
-        for (int k = 0; k < kArms; ++k) CHECK ((peak (b, 0, 512, 2 + 2 * k) > 0.01f) == (k == i));
+        for (int k = 0; k < kDrums; ++k) CHECK ((peak (b, 0, 512, 2 + 2 * k) > 0.01f) == (k == whose));
     }
+    // With no ride, OPEN stands in for it, and FX for the crash; and nobody pretends to have hit the one that isn't there. Anybody else who listens to that note goes on doing so.
+    const auto who = [&] (int note) { r.e.reset(); std::array<juce::uint32, kDrums> was {}; for (size_t i = 0; i < kDrums; ++i) was[i] = r.e.seen[i].hits.load(); r.play (64, { { 0, note, 1 } }); juce::String s; for (size_t i = 0; i < kDrums; ++i) if (r.e.seen[i].hits.load() != was[i]) s << (int) i; return s; };
+    CHECK (who (51) == "8"); CHECK (who (49) == "9"); CHECK (who (46) == "3"); r.s.arm[0].also = 51; CHECK (who (51) == "08"); r.s.arm[0].also = 35;
+    r.e.shelf.put (kRideDrum, nullptr); CHECK (who (51) == "3"); CHECK (who (59) == "8"); CHECK (who (49) == "9"); r.s.arm[3].also = kNoNote; CHECK (who (51) == "8"); r.s.arm[3].also = 51;
+    r.e.shelf.put (kCrashDrum, nullptr); CHECK (who (49) == "6"); r.s.arm[kRideDrum].note = 70; r.e.shelf.put (kRideDrum, takes ({ flat (0.3f) })); CHECK (who (51) == "3"); CHECK (who (70) == "8"); r.s.arm[kRideDrum].note = 51;
+    // who reaches for a cymbal: the usual one, unless it has just hit something else
+    { Reach a; CHECK (a.strike (0, 1) == 0); CHECK (a.strike (kRideDrum, 1) == 3); CHECK (a.strike (kCrashDrum, 1) == 6); a.settle (1.1); CHECK (a.at[3] == kRideDrum); a.settle (2); CHECK (a.at[3] == 3); a.strike (3, 3); CHECK (a.strike (kRideDrum, 3) == 7); a.strike (kRideDrum, 3.02); CHECK (a.at[3] == 3); }
     r.e.strayNote = kNoNote; r.play (64, { { 0, 100, 1 } }); NEAR (r.e.strayNote.load(), 100, 0); NEAR (r.e.lastNote.load(), 100, 0);
     r.e.reset(); r.s.master.channel = 3;
     CHECK (firstSound (r.play (256, { { 0, 36, 1, 2 } })) < 0); CHECK (firstSound (r.play (256, { { 0, 36, 1, 3 } })) >= 0);
@@ -144,8 +152,8 @@ static void overlap()
     Rig r; r.e.shelf.put (0, takes ({ flat (0.1f, 48000) }));
     for (int most : { 1, 2, 4, 8 }) { r.e.reset(); r.s.arm[0].overlap = most; std::vector<Rig::Note> n; for (int i = 0; i < 12; ++i) n.push_back ({ i * 1000, 36, 1 }); r.play (14000, n); NEAR (r.e.voicesSounding(), most, 0); }
     // far more than there are voices for
-    r.e.reset(); for (int i = 0; i < kArms; ++i) { r.e.shelf.put (i, takes ({ flat (0.05f, 480000) })); r.s.arm[(size_t) i].overlap = 8; }
-    std::vector<Rig::Note> n; for (int i = 0; i < 2000; ++i) n.push_back ({ i * 24, arms()[(size_t) (i % 8)].note, 1 }); const auto b = r.play (48000, n); CHECK (r.e.voicesSounding() <= Engine::kVoices); CHECK (std::isfinite (peak (b, 0, 48000)));
+    r.e.reset(); for (int i = 0; i < kDrums; ++i) { r.e.shelf.put (i, takes ({ flat (0.05f, 480000) })); r.s.arm[(size_t) i].overlap = 8; }
+    std::vector<Rig::Note> n; for (int i = 0; i < 2000; ++i) n.push_back ({ i * 24, arms()[(size_t) (i % kDrums)].note, 1 }); const auto b = r.play (48000, n); CHECK (r.e.voicesSounding() <= Engine::kVoices); CHECK (std::isfinite (peak (b, 0, 48000)));
 }
 static void shaping()
 {
@@ -180,8 +188,8 @@ static void holding()
 }
 static void routing()
 {
-    Rig r; for (int i = 0; i < kArms; ++i) r.e.shelf.put (i, takes ({ flat (0.2f) }));
-    std::array<bool, kArms> own {}; own[1] = true; r.s.arm[1].ownOut = true;
+    Rig r; for (int i = 0; i < kDrums; ++i) r.e.shelf.put (i, takes ({ flat (0.2f) }));
+    std::array<bool, kDrums> own {}; own[1] = true; r.s.arm[1].ownOut = true;
     auto b = r.play (512, { { 0, 38, 1 } }, 128, own); CHECK (peak (b, 0, 512, 0) < 1.0e-5f); CHECK (peak (b, 0, 512, 4) > 0.05f);
     r.e.reset(); b = r.play (512, { { 0, 38, 1 } }); CHECK (peak (b, 0, 512, 0) > 0.05f);      // the host hasn't switched that output on: don't lose the sound
     r.e.reset(); r.s.arm[1].silent = true; const auto hits = r.e.seen[1].hits.load(); b = r.play (512, { { 0, 38, 1 } }); CHECK (peak (b, 0, 512, 0) < 1.0e-5f); NEAR (r.e.seen[1].hits.load(), hits + 1, 0);
@@ -197,7 +205,7 @@ static void mixing()
 {
     const auto click = [] { return takes ({ sound ([] (int i) { return i < 48 ? 0.5f : 0.0f; }, 96) }); };
     const auto differ = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int ch = 0) { float w = 0; for (int i = 0; i < a.getNumSamples(); ++i) w = juce::jmax (w, std::abs (a.getSample (ch, i) - b.getSample (ch, i))); return w; };
-    std::array<bool, kArms> own; own.fill (true);
+    std::array<bool, kDrums> own; own.fill (true);
     {   // nobody sending: the effects might as well not be there
         Rig a, b; for (auto* r : { &a, &b }) r->e.shelf.put (0, click()); b.s.master.echoRepeats = 1; b.s.master.caveSize = 1; b.s.master.smashGrit = 1; b.s.master.echoLevel = 4;
         NEAR (differ (a.play (24000, { { 0, 36, 1 } }), b.play (24000, { { 0, 36, 1 } })), 0, 0);
@@ -247,7 +255,7 @@ static void punishment()
         }
         { auto& m = r.s.master; m.amount = d.nextFloat(); m.echoSecs = d.nextFloat() * 4; m.echoRepeats = d.nextFloat(); m.echoLevel = d.nextFloat() * 4; m.caveSize = d.nextFloat(); m.caveTone = d.nextFloat(); m.caveLevel = d.nextFloat() * 4; m.smashPump = d.nextFloat(); m.smashGrit = d.nextFloat(); m.smashLevel = d.nextFloat() * 4; }
         auto& m = r.s.master; m.punch = d.nextFloat(); m.squeeze = d.nextFloat(); m.ink = d.nextFloat(); m.dive = d.nextFloat(); m.pitch = d.nextFloat() * 48 - 24; m.snip = d.nextFloat(); m.slop = d.nextFloat(); m.limit = true; m.through = d.nextInt (loopsab::kNumOutputStages);
-        if (go % 3 == 0) { const int n = d.nextInt (4) == 0 ? d.nextInt (20) : 1 + d.nextInt (20000); r.e.shelf.put (d.nextInt (kArms), d.nextInt (6) == 0 ? Takes::Ptr() : takes ({ sound ([&] (int) { return d.nextFloat() * 2 - 1; }, n, 8000 + d.nextInt (90000), 1 + d.nextInt (2)), sound ([] (int) { return 1.0f; }, 300) })); }
+        if (go % 3 == 0) { const int n = d.nextInt (4) == 0 ? d.nextInt (20) : 1 + d.nextInt (20000); r.e.shelf.put (d.nextInt (kDrums), d.nextInt (6) == 0 ? Takes::Ptr() : takes ({ sound ([&] (int) { return d.nextFloat() * 2 - 1; }, n, 8000 + d.nextInt (90000), 1 + d.nextInt (2)), sound ([] (int) { return 1.0f; }, 300) })); }
         std::vector<Rig::Note> n; for (int i = 0; i < 12; ++i) n.push_back ({ d.nextInt (3000), 34 + d.nextInt (20), d.nextInt (3) == 0 ? 0 : d.nextFloat() });
         const auto b = r.play (3000, n, 1 + d.nextInt (700)); for (int c = 0; c < 2; ++c) for (int i = 0; i < 3000; ++i) { const float x = b.getSample (c, i); if (! std::isfinite (x)) sane = false; worst = juce::jmax (worst, std::abs (x)); }
         r.e.shelf.tidy();
@@ -262,22 +270,22 @@ static void manners()
    #endif
     // Sounds changing hands while it plays: nothing allocated or freed here, and nothing kept for ever either.
     Rig r; r.s.master.dive = 0.4f; r.s.master.squeeze = 0.5f; r.s.master.ink = 0.3f; r.s.master.through = 1; for (auto& a : r.s.arm) { a.echo = a.cave = a.smash = 0.4f; a.through = 1 + (int) (&a - r.s.arm.data()); } std::atomic<bool> stop { false };
-    std::thread window ([&] { juce::Random d (4); while (! stop) { r.e.shelf.put (d.nextInt (kArms), takes ({ flat (0.2f, 2000 + d.nextInt (9000)) })); r.e.shelf.tidy(); r.e.tap (d.nextInt (kArms), 0.7f); std::this_thread::sleep_for (std::chrono::microseconds (300)); } });
+    std::thread window ([&] { juce::Random d (4); while (! stop) { r.e.shelf.put (d.nextInt (kDrums), takes ({ flat (0.2f, 2000 + d.nextInt (9000)) })); r.e.shelf.tidy(); r.e.tap (d.nextInt (kDrums), 0.7f); std::this_thread::sleep_for (std::chrono::microseconds (300)); } });
     int bad = 0;
     juce::MidiBuffer m; m.ensureSize (4096); std::vector<float> l (256), q (256);
-    for (int i = 0; i < 6000; ++i) { m.clear(); if (i % 4 == 0) m.addEvent (juce::MidiMessage::noteOn (1, arms()[(size_t) (i / 4 % 8)].note, 0.8f), 5); watching = true; r.e.process (m, l.data(), q.data(), {}, 256, r.s); watching = false; bad += ! std::isfinite (l[100]); if (i % 16 == 0) std::this_thread::sleep_for (std::chrono::microseconds (100)); }
+    for (int i = 0; i < 6000; ++i) { m.clear(); if (i % 4 == 0) m.addEvent (juce::MidiMessage::noteOn (1, arms()[(size_t) (i / 4 % kDrums)].note, 0.8f), 5); watching = true; r.e.process (m, l.data(), q.data(), {}, 256, r.s); watching = false; bad += ! std::isfinite (l[100]); if (i % 16 == 0) std::this_thread::sleep_for (std::chrono::microseconds (100)); }
     stop = true; window.join();
    #if JUCE_MAC
     malloc_logger = nullptr;
    #endif
     NEAR (allocations.load(), 0, 0); NEAR (bad, 0, 0);
-    r.e.reset(); r.play (256, {}); r.e.shelf.tidy(); CHECK (r.e.shelf.waiting() <= kArms);      // only what is in use now
+    r.e.reset(); r.play (256, {}); r.e.shelf.tidy(); CHECK (r.e.shelf.waiting() <= kDrums);      // only what is in use now
 }
 static void speed()
 {
-    Rig r; for (int i = 0; i < kArms; ++i) { r.e.shelf.put (i, takes ({ sound ([] (int k) { return std::sin ((float) k * 0.1f); }, 48000, 44100, 2) })); auto& a = r.s.arm[(size_t) i]; a.overlap = 8; a.drive = a.crush = 0.5f; a.tone = -0.5f; a.echo = a.cave = a.smash = 0.3f; a.through = 1 + i; }
+    Rig r; for (int i = 0; i < kDrums; ++i) { r.e.shelf.put (i, takes ({ sound ([] (int k) { return std::sin ((float) k * 0.1f); }, 48000, 44100, 2) })); auto& a = r.s.arm[(size_t) i]; a.overlap = 8; a.drive = a.crush = 0.5f; a.tone = -0.5f; a.echo = a.cave = a.smash = 0.3f; a.through = 1 + i; }
     r.s.master = { 0.5f, 0.5f, 0.5f, 0.5f, 0, 0, 0.3f, 1, 1, 0, true };
-    std::vector<Rig::Note> n; for (int i = 0; i < 160; ++i) for (int k = 0; k < 2; ++k) n.push_back ({ i * 3000, arms()[(size_t) ((i + k * 3) % 8)].note, 0.9f });
+    std::vector<Rig::Note> n; for (int i = 0; i < 160; ++i) for (int k = 0; k < 2; ++k) n.push_back ({ i * 3000, arms()[(size_t) ((i + k * 3) % kDrums)].note, 0.9f });
     const auto t = std::chrono::steady_clock::now(); r.play (480000, n, 128); const double s = std::chrono::duration<double> (std::chrono::steady_clock::now() - t).count();
     std::cout << "        10 s of 32nd-note pairs with everything on takes " << s * 1000 << " ms: " << s * 10 << "% of one core\n"; CHECK (s < 5);
 }
