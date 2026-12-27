@@ -31,7 +31,7 @@ Ctl::Ctl (SkinView& s, const String& id, const String& l, const String& tip, Kin
     slider.setMouseDragSensitivity (k == block || k == level ? 190 : 150); slider.setSliderSnapsToMousePosition (false); slider.setRepaintsOnMouseActivity (true);
     slider.setTooltip (tip); slider.setTitle (l); slider.setWantsKeyboardFocus (true); slider.onValueChange = [this] { refresh(); };
     value.getProperties().set ("own", true); value.setEditable (false, true, false); value.setMinimumHorizontalScale (0.75f); value.setBorderSize ({}); value.setTitle (l + " value");
-    value.onTextChange = [this] { slider.setValue (slider.getValueFromText (value.getText()), juce::sendNotificationSync); refresh(); };
+    value.onTextChange = [this] { { const juce::Slider::ScopedDragNotification typed (slider); slider.setValue (slider.getValueFromText (value.getText()), juce::sendNotificationSync); } refresh(); };
     attach (id);
 }
 void Ctl::attach (const String& id)
@@ -112,7 +112,7 @@ void Scene::filesDropped (const juce::StringArray& s, int x, int y)
 SkinView::SkinView (Board& b) : board (b), proc (b.proc), wave (b.proc), note (b.proc, false), also (b.proc, true),
     armThrough (b.proc, OctoPunchProcessor::armId (b.proc.chosen, "through"), "What this arm alone is played through"), through (b.proc, "through", "What the whole kit is played through"),
     channel (b.proc, "channel", "MIDI CH", "Which MIDI channel to listen to"), time (b.proc, "echoTime", "TIME", "How long between echoes, in time with your DAW"),
-    reverse ("Reverse", "REVERSE", look::mustard), limit ("Soft limit", "SOFT LIMIT", look::mustard), lock ("Lock", "LOCK", look::mustard), mute ("Mute", "MUTE", look::red), solo ("Solo", "SOLO", look::mustard)
+    reverse ("Reverse", "REVERSE", look::mustard), limit ("Soft limit", "SOFT LIMIT", look::mustard), lock ("Lock", "LOCK", look::mustard), mute ("Mute", "MUTE", look::red), solo ("Solo", "SOLO", look::mustard), match ("Match loudness", "MATCH", look::mustard)
 {
     setLookAndFeel (&b.getLookAndFeel()); setOpaque (true); const auto id = [&] (const char* s) { return OctoPunchProcessor::armId (proc.chosen, s); };
     for (const auto& s : armSpecs()) addChildComponent (knobs.add (new Ctl (*this, id (s.id), s.label, s.tip)));
@@ -121,7 +121,8 @@ SkinView::SkinView (Board& b) : board (b), proc (b.proc), wave (b.proc), note (b
     for (const auto& s : { KnobSpec { "echoRepeats", "REPEATS", "How many times it comes back" }, { "echoLevel", "LEVEL", "How loud the echo is" }, { "caveSize", "SIZE", "Cupboard to cathedral" }, { "caveTone", "TONE", "Left: muffled. Right: bright and splashy." }, { "caveLevel", "LEVEL", "How loud the cave is" },
                            { "smashPump", "PUMP", "How quickly it swells back up between hits" }, { "smashGrit", "GRIT", "Distortion on the flattened copy" }, { "smashLevel", "LEVEL", "How loud the flattened copy is" }, { "amount", "AMOUNT", "How much of what the kit is played through" } })
         addChildComponent (effects.add (new Ctl (*this, s.id, s.label, s.tip)));
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &armThrough, &through, &channel, &time, &reverse, &limit, &lock, &mute, &solo, &load, &roll, &save, &folder, &shuffle, &undo, &prev, &next, &skin, &build, &more, &kit }) addChildComponent (c);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &armThrough, &through, &channel, &time, &reverse, &limit, &lock, &mute, &solo, &match, &load, &roll, &save, &folder, &shuffle, &undo, &prev, &next, &skin, &build, &more, &kit }) addChildComponent (c);
+    match.attach (*proc.apvts.getParameter ("match")); match.setTooltip (matchTip);
     limit.attach (*proc.apvts.getParameter ("limit")); limit.setTooltip ("Rounds off peaks so the kit can't clip"); reverse.setTooltip ("Play it backwards"); lock.setTooltip ("Keep this arm as it is when SHUFFLE or another kit comes along");
     wave.onBrowse = [this] (bool m) { board.browse (proc.chosen, m); };
     load.onClick = [this] { board.browse (proc.chosen, false); }; load.setTooltip ("Find a sample for this arm. Choose several to get variations.");
@@ -149,7 +150,7 @@ void SkinView::look_()
     const int a = proc.chosen;
     if (a != chosenSeen)
     {
-        chosenSeen = a; const auto id = [a] (const char* s) { return OctoPunchProcessor::armId (a, s); }; wave.shown = 0;
+        chosenSeen = a; const auto id = [a] (const char* s) { return OctoPunchProcessor::armId (a, s); }; wave.start();
         for (int i = 0; i < knobs.size(); ++i) { knobs[i]->arm = a; knobs[i]->attach (id (armSpecs()[(size_t) i].id)); } for (int i = 0; i < pickers.size(); ++i) pickers[i]->attach (id (armChoices()[(size_t) i].id));
         armThrough.attach (id ("through")); for (auto [s, n] : { std::pair { &reverse, "reverse" }, { &lock, "lock" }, { &mute, "mute" }, { &solo, "solo" } }) s->attach (*proc.apvts.getParameter (id (n)));
         chosenChanged(); repaint(); wave.repaint();

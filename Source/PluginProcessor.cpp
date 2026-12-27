@@ -34,7 +34,7 @@ const juce::StringArray& OctoPunchProcessor::kitIds()
 }
 const juce::StringArray& OctoPunchProcessor::mixIds()
 {
-    static const juce::StringArray a { "through", "amount", "echoTime", "echoRepeats", "echoLevel", "caveSize", "caveTone", "caveLevel", "smashPump", "smashGrit", "smashLevel" };
+    static const juce::StringArray a { "through", "amount", "echoTime", "echoRepeats", "echoLevel", "caveSize", "caveTone", "caveLevel", "smashPump", "smashGrit", "smashLevel", "match" };
     return a;
 }
 static constexpr double kEchoBeats[] { 0.25, 1.0 / 3, 0.375, 0.5, 0.75, 1, 1.5, 2 };
@@ -103,7 +103,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OctoPunchProcessor::layout()
              number ("ink", "Ink", { 0, 100, 0.1f }, 0, percent), number ("dive", "Dive", { 0, 100, 0.1f }, 0, percent),
              number ("pitch", "Kit Pitch", { -24, 24, 0.01f }, 0, semis), number ("snip", "Snip", { 0, 100, 0.1f }, 0, percent),
              number ("slop", "Slop", { 0, 100, 0.1f }, 0, percent), number ("level", "Level", loud, 0, db));
-    out.add (choice ("through", "Played Through", colours, 0), yesNo ("limit", "Soft Limit", true));
+    out.add (choice ("through", "Played Through", colours, 0), yesNo ("limit", "Soft Limit", true), yesNo ("match", "Match Loudness", false));
     out.add (number ("amount", "Played Through Amount", { 0, 100, 0.1f }, 80, percent),
              choice ("echoTime", "Echo Time", { "1/16", "1/8T", "1/16.", "1/8", "1/8.", "1/4", "1/4.", "1/2" }, 4), number ("echoRepeats", "Echo Repeats", { 0, 100, 0.1f }, 40, percent), number ("echoLevel", "Echo Level", loud, 0, db),
              number ("caveSize", "Cave Size", { 0, 100, 0.1f }, 60, percent), number ("caveTone", "Cave Tone", { 0, 100, 0.1f }, 50, percent), number ("caveLevel", "Cave Level", loud, 0, db),
@@ -143,10 +143,13 @@ OctoPunchProcessor::OctoPunchProcessor() : AudioProcessor (outputs()), apvts (*t
         else say (n > 0 ? String (n) + " sounds in " + crate.folder().getFileName() + "." : "No sounds in " + crate.folder().getFileName() + ".");
     };
     apply (factoryKit (0), false);
+    for (int i = 0; i < kArms; ++i) for (const auto& id : kitIds()) apvts.getParameter (armId (i, id))->addListener (this);
+    for (const auto* id : macroIds()) apvts.getParameter (id)->addListener (this);
+    for (const auto& id : mixIds()) apvts.getParameter (id)->addListener (this);
     launchpad = std::make_unique<LaunchpadHub> (*this);
     startTimer (500);
 }
-OctoPunchProcessor::~OctoPunchProcessor() { launchpad.reset(); stopTimer(); crate.onChange = nullptr; pool.removeAllJobs (true, 20000); }
+OctoPunchProcessor::~OctoPunchProcessor() { launchpad.reset(); stopTimer(); for (auto* p : getParameters()) p->removeListener (this); crate.onChange = nullptr; pool.removeAllJobs (true, 20000); }
 
 bool OctoPunchProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
@@ -192,7 +195,7 @@ Settings OctoPunchProcessor::read()
     double secs = kEchoBeats[juce::jlimit (0, 7, juce::roundToInt (on (mix_[2])))] * 60 / bpm; while (secs > 2.9) secs *= 0.5;      // very slow songs: still in time, only shorter
     m.echoSecs = (float) secs; m.echoRepeats = on (mix_[3]) * 0.01f; m.echoLevel = gain (on (mix_[4]));
     m.caveSize = on (mix_[5]) * 0.01f; m.caveTone = on (mix_[6]) * 0.01f; m.caveLevel = gain (on (mix_[7]));
-    m.smashPump = on (mix_[8]) * 0.01f; m.smashGrit = on (mix_[9]) * 0.01f; m.smashLevel = gain (on (mix_[10]));
+    m.smashPump = on (mix_[8]) * 0.01f; m.smashGrit = on (mix_[9]) * 0.01f; m.smashLevel = gain (on (mix_[10])); m.match = on (mix_[11]) > 0.5f;
     return s;
 }
 float OctoPunchProcessor::macroNow (int k) const
@@ -236,6 +239,7 @@ void OctoPunchProcessor::work (std::function<std::function<void()> ()> job)
 
 void OctoPunchProcessor::setTakes (int arm, Takes::Ptr t, bool wholeThing)
 {
+    const Quietly q (*this);
     engine.shelf.put (arm, t != nullptr && ! t->list.isEmpty() ? t : Takes::Ptr());
     if (wholeThing) { set (arm, "start", 0); set (arm, "end", 100); }
     soundsChanged++;
@@ -300,6 +304,25 @@ void OctoPunchProcessor::removeTake (int arm, int take)
     setTakes (arm, t, t == nullptr || t->list.isEmpty());
 }
 
+// An old project, or the DAW, may have narrowed the whole arm as well. What you see and move is what you hear.
+Trim OctoPunchProcessor::trimOf (int arm, int take) const
+{
+    const auto t = takes (arm); if (t == nullptr || ! juce::isPositiveAndBelow (take, t->list.size())) return {};
+    auto own = t->list[take]->trim; const float a = value (arm, "start") * 0.01f, b = value (arm, "end") * 0.01f, room = own.end - own.start, from = own.start;
+    own.start = from + juce::jmin (a, b) * room; own.end = from + juce::jmax (a, b) * room;
+    return own.sane();
+}
+void OctoPunchProcessor::setTrim (int arm, int take, const Trim& wanted)
+{
+    const auto old = takes (arm); if (old == nullptr || ! juce::isPositiveAndBelow (take, old->list.size())) return;
+    const auto to = wanted.sane(); if (to == trimOf (arm, take)) return;
+    // The arm's own start and end are handed to its variations first, so that moving one leaves the others as they sound.
+    const bool narrowed = value (arm, "start") != 0 || value (arm, "end") != 100;
+    Takes::Ptr t = new Takes;
+    for (int i = 0; i < old->list.size(); ++i) t->list.add (i == take ? old->list[i]->with (to) : narrowed ? old->list[i]->with (trimOf (arm, i)) : old->list[i]);
+    setTakes (arm, t, narrowed);
+}
+
 // ---------- kits ----------
 Kit OctoPunchProcessor::collect() const
 {
@@ -317,6 +340,7 @@ Kit OctoPunchProcessor::collect() const
 
 void OctoPunchProcessor::apply (const Kit& k, bool respectLocks)
 {
+    const Quietly q (*this);
     const auto plain = [&] (const Values& v, const String& id, const String& param)
     {
         const auto* p = apvts.getParameter (param);
@@ -388,20 +412,48 @@ bool OctoPunchProcessor::saveKit (const juce::File& f, const String& name)
     return true;
 }
 
-void OctoPunchProcessor::remember()
+OctoPunchProcessor::Moment OctoPunchProcessor::present() const
 {
     Moment m; m.name = kitName(); m.baggage = baggage();
     for (int i = 0; i < kArms; ++i) { m.takes[(size_t) i] = takes (i); for (const auto& id : kitIds()) { const auto full = armId (i, id); m.values[full] = value (full); } }
     for (const auto* id : macroIds()) m.values[id] = value (String (id));
     for (const auto& id : mixIds()) m.values[id] = value (id);
-    if (! moments.empty() && moments.back().takes == m.takes && moments.back().values == m.values && moments.back().baggage == m.baggage) return;
-    moments.push_back (std::move (m));
-    if (moments.size() > 30) moments.erase (moments.begin());
+    return m;
+}
+bool OctoPunchProcessor::same (const Moment& a, const Moment& b) { return a.takes == b.takes && a.values == b.values && a.baggage == b.baggage; }
+void OctoPunchProcessor::remember()
+{
+    auto m = present();
+    if (! moments.empty() && same (moments.back(), m)) return;
+    moments.push_back (std::move (m)); ++stamp;
+    int sounds = 0; size_t keep = moments.size();       // how many of the newest there is room for
+    for (size_t i = moments.size(); i-- > 0;) { if (i + 1 < moments.size() && moments[i].takes != moments[i + 1].takes) ++sounds; if (sounds >= kMostSounds || moments.size() - i > kMostSteps) { keep = moments.size() - i - 1; break; } }
+    moments.erase (moments.begin(), moments.end() - (std::ptrdiff_t) keep);
+}
+void OctoPunchProcessor::touch (const String& what)
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    if (touched.what == what && touched.stamp == stamp && now - touched.at < 600) return;       // a wheel's next click, say
+    const auto was = stamp; remember();
+    touched.what = what; touched.stamp = stamp; touched.added = stamp != was;
+}
+void OctoPunchProcessor::settle (const String& what)
+{
+    if (touched.what != what || touched.stamp != stamp) return;
+    touched.at = juce::Time::getMillisecondCounter();
+    if (touched.added && ! moments.empty() && same (moments.back(), present())) { moments.pop_back(); ++stamp; touched.what.clear(); }
+}
+void OctoPunchProcessor::parameterGestureChanged (int index, bool starting)
+{
+    if (quiet > 0 || ! juce::MessageManager::existsAndIsCurrentThread()) return;
+    const auto* p = dynamic_cast<const juce::RangedAudioParameter*> (getParameters()[index]); if (p == nullptr) return;
+    if (starting) touch (p->paramID); else settle (p->paramID);
 }
 bool OctoPunchProcessor::goBack()
 {
     if (moments.empty()) return false;
-    const auto m = moments.back(); moments.pop_back();
+    const Quietly q (*this);
+    const auto m = moments.back(); moments.pop_back(); ++stamp;
     for (auto& a : asked) ++a;
     for (int i = 0; i < kArms; ++i) setTakes (i, m.takes[(size_t) i], false);
     for (const auto& [id, v] : m.values) set (id, v);
@@ -517,13 +569,14 @@ void OctoPunchProcessor::shuffle (int only)
             {
                 const auto s = got[(size_t) i];
                 if (s == nullptr || asked[(size_t) i] != ticket[(size_t) i]) continue;
-                Takes::Ptr t = new Takes; t->list.add (s);
-                setTakes (i, t, true);
+                Trim own;
                 if (s->seconds() > 1.8 && kindOf (juce::File (s->path)) == kLoop)     // it's a break: play one sixteenth of it
                 {
                     juce::Random r (seeds[(size_t) i]); const int slice = r.nextInt (16);
-                    set (i, "start", (float) slice * 6.25f); set (i, "end", (float) (slice + 1) * 6.25f);
+                    own.start = (float) slice / 16; own.end = (float) (slice + 1) / 16;
                 }
+                Takes::Ptr t = new Takes; t->list.add (own == Trim() ? s : s->with (own));
+                setTakes (i, t, true);
             }
             if (only < 0) { { const juce::ScopedLock sl (words); kitName_ = "Lucky dip"; } auto b = std::make_shared<Baggage>(); for (size_t i = 0; i < kArms; ++i) b->from[i] = baggage()->from[i]; setBaggage (b); }
             soundsChanged++;

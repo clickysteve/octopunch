@@ -16,7 +16,7 @@ struct Places
     static juce::File& gridTheory();    // Grid Theory's Instruments folder
 };
 
-class OctoPunchProcessor : public juce::AudioProcessor, private juce::Timer
+class OctoPunchProcessor : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorParameter::Listener
 {
 public:
     OctoPunchProcessor();
@@ -60,6 +60,8 @@ public:
     void load (int arm, const juce::Array<juce::File>&, bool alongside, int at = -1);    // alongside: keep what is there and add variations, at the end unless told where
     void loadHeap (const juce::Array<juce::File>&);                         // a pile of files, or a folder: sorted out by name
     void removeTake (int arm, int take);                                    // -1: all of them
+    octo::Trim trimOf (int arm, int take) const;                            // which part of it plays, tuning and level: its own, within its arm's start and end
+    void setTrim (int arm, int take, const octo::Trim&);                    // not a step for UNDO by itself: see touch()
     octo::Takes::Ptr takes (int arm) const { return engine.shelf.get (arm); }
     bool isLoading() const { return pool.getNumJobs() > 0; }
 
@@ -92,6 +94,10 @@ public:
     void openCrate (const juce::File&);
     juce::File crateFolder() const;
     void shuffle (int arm = -1);        // new sounds for that arm, or for everyone who isn't locked
+    // One step back for each thing done. Whoever turns a knob calls touch() first and settle() when they let go, with the same word for the
+    // same knob; for parameters it happens by itself. Turning it again straight away is still the same step, and turning it nowhere is none.
+    void touch (const juce::String& what); void settle (const juce::String& what);
+    void setInPassing (const juce::String& id, float plain) { const Quietly q (*this); set (id, plain); }        // and nobody needs to go back to it
     void remember(); bool goBack(); bool canGoBack() const { return ! moments.empty(); }
 
     // Puts a profile of this kit's notes and macros where Grid Theory looks for them.
@@ -121,6 +127,10 @@ private:
     void work (std::function<std::function<void()> ()> job);      // off the message thread, then what it returns back on it
     void setBaggage (std::shared_ptr<const octo::Baggage>);
     void setTakes (int arm, octo::Takes::Ptr, bool wholeThing);
+    void parameterValueChanged (int, float) override {}
+    void parameterGestureChanged (int, bool starting) override;
+    struct Quietly { explicit Quietly (OctoPunchProcessor& o) : p (o) { ++p.quiet; } ~Quietly() { --p.quiet; } OctoPunchProcessor& p; };      // what the plugin does by itself is no step
+    std::atomic<int> quiet { 0 };
     void timerCallback() override { engine.shelf.tidy(); engine.audition.tidy(); }
 
     struct Raw
@@ -133,11 +143,14 @@ private:
     std::array<juce::RangedAudioParameter*, octo::kMacros> macro {};
     std::array<float, octo::kMacros> macroWas {};
     std::atomic<float> *through_ = nullptr, *limit_ = nullptr, *channel_ = nullptr;
-    std::array<std::atomic<float>*, 11> mix_ {};      // in the order of mixIds()
+    std::array<std::atomic<float>*, 12> mix_ {};      // in the order of mixIds()
     double bpm = 120;
 
     struct Moment { std::map<juce::String, float> values; std::array<octo::Takes::Ptr, octo::kArms> takes; juce::String name; std::shared_ptr<const octo::Baggage> baggage; };
-    std::vector<Moment> moments;
+    Moment present() const; static bool same (const Moment&, const Moment&);
+    static constexpr int kMostSteps = 200, kMostSounds = 30;        // changes of sound are fewer, because each may hold on to eight samples
+    std::vector<Moment> moments; juce::uint32 stamp = 0;            // stamp: changes whenever moments does
+    struct { juce::String what; juce::uint32 stamp = 0, at = 0; bool added = false; } touched;
     juce::CriticalSection words; juce::String kitName_, news_; std::shared_ptr<const octo::Baggage> baggage_ { std::make_shared<octo::Baggage>() };
     juce::File crateFolder_; bool shuffleWhenReady = false;
     std::array<int, octo::kArms> asked {};      // so a slow load can't land on top of a newer one

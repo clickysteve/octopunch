@@ -56,6 +56,14 @@ private:
     juce::Slider level { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox }; juce::SliderParameterAttachment levelAttachment;
 };
 
+// A number to drag, on the waveform: something the variation in view has to itself. Double-click for none.
+struct Nudge : juce::Slider
+{
+    Nudge (const juce::String& name, const juce::String& unit, double most, const juce::String& tip);
+    void paint (juce::Graphics&) override;
+    const juce::String unit;
+};
+
 // The chosen arm's sound, with handles for where it starts and ends, and its variations underneath.
 struct Wave : juce::Component, juce::FileDragAndDropTarget, juce::SettableTooltipClient
 {
@@ -69,7 +77,9 @@ struct Wave : juce::Component, juce::FileDragAndDropTarget, juce::SettableToolti
     void fileDragExit (const juce::StringArray&) override { dropping = false; repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
     void look_();
-    int shown = 0;              // which variation
+    void resized() override;
+    void start() { shown = 0; picked = false; }       // another arm
+    int shown = 0;              // which variation. It follows what is playing until somebody picks one to work on
     std::function<void (bool alongside)> onBrowse;
 private:
     static constexpr int kChips = 30;
@@ -78,6 +88,11 @@ private:
     juce::Rectangle<int> bin() const { return juce::Rectangle<int> (24, 24).withPosition (picture().getRight() - 30, 6); }
     float xOf (float percent) const { return 8 + percent * 0.01f * (float) (picture().getWidth() - 16); }
     int handleAt (juce::Point<int>) const;          // 0 start, 1 end, -1 neither
+    juce::Rectangle<int> number (int i) const { return juce::Rectangle<int> (60, 22).withPosition (bin().getX() - 128 + i * 63, 7); }      // 0 level, 1 pitch
+    Nudge level { "Variation level", "dB", octo::Trim::kLevel, "How loud this variation is, on top of LEVEL. Drag it; double-click for none." },
+          pitch { "Variation pitch", "st", octo::Trim::kPitch, "This variation's own tuning, on top of PITCH. Drag it; double-click for none." };
+    bool picked = false, byHand = false; int arm = 0, take = 0;     // whose numbers or flags are being moved
+    juce::String word (const char* what) const { return "take " + juce::String (arm) + " " + juce::String (take) + " " + what; }
     OctoPunchProcessor& proc; bool dropping = false; int holding = -1; juce::uint32 hitsWere = 0; float headWas = -2;
 };
 
@@ -110,7 +125,7 @@ private:
     void frame(); juce::VBlankAttachment screen { this, [this] { frame(); } };
     juce::OwnedArray<Card> cards; juce::OwnedArray<Knob> armKnobs, macros; juce::OwnedArray<Picker> armPickers;
     Wave wave; NotePicker note, also;
-    Switch reverse { "Reverse", "REVERSE", look::mustard }, limit { "Soft limit", "SOFT LIMIT", look::mustard };
+    Switch reverse { "Reverse", "REVERSE", look::mustard }, limit { "Soft limit", "SOFT LIMIT", look::mustard }, match { "Match loudness", "MATCH", look::mustard };
     juce::TextButton load { "LOAD" }, roll { "ANOTHER" };
     Picker through, channel;
     MenuBox kit; juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" }, folder { "FOLDER" }, shuffle { "SHUFFLE" }, undo { "UNDO" };

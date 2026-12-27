@@ -75,15 +75,17 @@ bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, St
     {
         auto ref = withoutOurs (was);
         in (ref).setProperty ("sample", s->sha); in (ref).setProperty ("name", s->name);
-        const bool fits = total + (juce::int64) s->bytes.getSize() <= kMostInProject;
+        const bool fits = total + (juce::int64) s->file().getSize() <= kMostInProject;
         // Where it was on this disk is nobody else's business: only a project says.
-        if (forProject && s->path.isNotEmpty()) addOurs (ref, object ({ { "path", s->path } }));
+        auto ours = object ({}); if (forProject && s->path.isNotEmpty()) in (ours).setProperty ("path", s->path);
+        if (const auto& t = s->trim; t != Trim()) in (ours).setProperty ("trim", object ({ { "start", t.start }, { "end", t.end }, { "pitch", t.pitch }, { "level", t.level } }));
+        if (! in (ours).getProperties().isEmpty()) addOurs (ref, ours);
         if (seen.count (s->sha) > 0 || s->missing() || (forProject && ! fits)) return ref;
-        seen.insert (s->sha); total += (juce::int64) s->bytes.getSize();
+        seen.insert (s->sha); total += (juce::int64) s->file().getSize();
         const auto ext = s->extension();
         const auto file = "samples/" + String ((int) seen.size()).paddedLeft ('0', 2) + "-" + tidyName (role).replaceCharacter (' ', '-') + "." + ext;
         files.emplace_back (file, s);
-        list.add (object ({ { "id", s->sha }, { "file", file }, { "name", s->name }, { "type", "audio/" + (ext == "aif" ? String ("aiff") : ext) }, { "size", (juce::int64) s->bytes.getSize() },
+        list.add (object ({ { "id", s->sha }, { "file", file }, { "name", s->name }, { "type", "audio/" + (ext == "aif" ? String ("aiff") : ext) }, { "size", (juce::int64) s->file().getSize() },
                             { "format", ext }, { "duration", s->seconds() }, { "sampleRate", s->rate }, { "channels", s->audio.getNumChannels() } }));
         return ref;
     };
@@ -136,7 +138,7 @@ bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, St
     const juce::Time when (2026, 0, 1, 0, 0);       // always the same, so the same kit is always the same bytes
     const auto json = juce::JSON::toString (manifest, juce::JSON::FormatOptions().withSpacing (juce::JSON::Spacing::singleLine).withMaxDecimalPlaces (9));
     zip.addEntry (new juce::MemoryInputStream (json.toRawUTF8(), json.getNumBytesAsUTF8(), true), 0, "manifest.json", when);
-    for (const auto& [file, s] : files) zip.addEntry (new juce::MemoryInputStream (s->bytes, false), 0, file, when);
+    for (const auto& [file, s] : files) zip.addEntry (new juce::MemoryInputStream (s->file(), false), 0, file, when);
     out.reset();
     juce::MemoryOutputStream stream (out, false);
     if (! zip.writeToStream (stream, nullptr)) { why = "Couldn't write the kit."; return false; }
@@ -253,7 +255,7 @@ std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProje
     // Other people's choke groups can be called anything. Here there are four.
     juce::StringArray groups; for (const auto& ins : *instruments) if (const auto g = ins["choke"]["group"].toString(); g.isNotEmpty()) groups.addIfNotAlreadyThere (g);
 
-    const auto fetch = [&] (const var& ref, String& trouble) -> Sample::Ptr
+    const auto find = [&] (const var& ref, String& trouble) -> Sample::Ptr
     {
         const auto id = ref["sample"].toString(); auto& s = loaded[id];
         if (s != nullptr) return s;
@@ -274,6 +276,14 @@ std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProje
             s = new Sample; s->name = name; s->sha = id; s->path = path;       // remembered, in case it comes back
         }
         return s;
+    };
+    const auto fetch = [&] (const var& ref, String& trouble) -> Sample::Ptr
+    {
+        const auto s = find (ref, trouble); const var t = ref["ext"][kApp]["trim"];
+        if (s == nullptr || ! t.isObject()) return s;
+        const auto number = [&t] (const char* id, float otherwise) { const var v = t[id]; return v.isDouble() || v.isInt() || v.isInt64() ? (float) (double) v : otherwise; };
+        const auto own = Trim { number ("start", 0), number ("end", 1), number ("pitch", 0), number ("level", 0) }.sane();
+        return own == Trim() ? s : s->with (own);
     };
     const auto spare = [&] (const var& ins, const juce::Array<var>& refs)
     {

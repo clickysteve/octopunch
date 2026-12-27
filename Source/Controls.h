@@ -48,6 +48,7 @@ private:
 struct KnobSpec { const char *id, *label, *tip; };
 const std::array<KnobSpec, 12>& armSpecs();             // what is done to one arm's sound
 const std::array<KnobSpec, 5>& armChoices();
+extern const char* const matchTip;
 const std::array<KnobSpec, octo::kMacros>& macroSpecs();
 juce::Array<juce::File> asFiles (const juce::StringArray&);
 bool anySound (const juce::Array<juce::File>&);

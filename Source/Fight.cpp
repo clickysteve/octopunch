@@ -467,7 +467,7 @@ void Fight::layOut()
         juce::Component* eight[] { pickers[0], pickers[1], pickers[2], pickers[3], &note, &also, pickers[4] }; for (int j = 0; j < 7; ++j) put (*eight[j], 16 + (j % 2) * 146, 600 + (j / 2) * 49, 140, 47); put (mute, 162, 764, 68, 30); put (solo, 234, 764, 68, 30);
     }
     if (page == effectsPage) { put (time, 334, 640, 240, 48); bar (*effects[0], 0, 2); bar (*effects[1], 0, 3); for (int j = 0; j < 6; ++j) bar (*effects[2 + j], 1 + j / 3, 1 + j % 3); }
-    if (page == kitPage) { for (int j = 0; j < 8; ++j) bar (*macros[j], j / 4, j % 4); bar (*effects[8], 2, 0); put (limit, 858, 656, 244, 38); put (channel, 858, 704, 244, 48); put (through, 20, 690, 236, 40); }
+    if (page == kitPage) { for (int j = 0; j < 8; ++j) bar (*macros[j], j / 4, j % 4); bar (*effects[8], 2, 0); put (limit, 858, 656, 120, 38); put (match, 982, 656, 120, 38); put (channel, 858, 704, 244, 48); put (through, 20, 690, 236, 40); }
 }
 void Fight::look_()
 {

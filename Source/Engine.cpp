@@ -58,6 +58,18 @@ void Engine::noteOff (int note)
     for (auto& v : voices) if (v.on && v.note == note && v.held) { v.held = false; if (s.arm[(size_t) v.arm].play != Play::oneShot) kill (v); }
 }
 
+// What it takes to make a sound as loud as this arm's sounds usually are. The usual is the average of the factory kits', so those hardly change.
+float Engine::matched (int arm, const Sample& s) const
+{
+    static constexpr std::array<float, kArms> usual { -4.5f, -5, -13.5f, -9, -5, -5, -5.5f, -8 };       // dB, by Sample::loud's reckoning
+    float loud = s.loud, peak = s.peak;
+    // Layers are meant to differ: they all move together, by as much as the loudest needs.
+    if (this->s.arm[(size_t) arm].pick == Pick::byVelocity) for (const auto* t : takes[(size_t) arm]->list) if (t->loud > loud) { loud = t->loud; peak = t->peak; }
+    if (loud < 1.0e-9f || peak <= 0) return 1;
+    const float g = juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 24.0f, usual[(size_t) arm] - 10 * std::log10 (loud)));
+    return g > 1 ? juce::jmax (1.0f, juce::jmin (g, 1 / peak)) : g;      // turned up only as far as it goes without clipping
+}
+
 void Engine::hit (int arm, float velocity, int note, int wantedTake)
 {
     const auto& a = s.arm[(size_t) arm]; const auto& m = s.master;
@@ -97,15 +109,16 @@ void Engine::hit (int arm, float velocity, int note, int wantedTake)
     if (v == nullptr)       // all 72 busy: take one that is on its way out, or else the oldest
         for (auto& c : voices) if (v == nullptr || std::make_pair (! c.dying, c.order) < std::make_pair (! v->dying, v->order)) v = &c;
 
-    const double n = sample->length();
-    const double lo = juce::jlimit (0.0f, 1.0f, juce::jmin (a.start, a.end)) * n, hi = juce::jlimit (0.0f, 1.0f, juce::jmax (a.start, a.end)) * n;
+    // The arm's start and end are within the variation's own.
+    const auto& own = sample->trim; const double n = sample->length(), first = own.start * n, room = (own.end - own.start) * n;
+    const double lo = first + juce::jlimit (0.0f, 1.0f, juce::jmin (a.start, a.end)) * room, hi = first + juce::jlimit (0.0f, 1.0f, juce::jmax (a.start, a.end)) * room;
     v->first = juce::jlimit (0.0, juce::jmax (0.0, n - 16), lo);
     v->len = juce::jmax (juce::jmin (16.0, n), juce::jmin (hi, n) - v->first);
     v->reverse = a.reverse != (m.slop > 0.5f && random() < (m.slop - 0.5f) * 0.4f);
     v->pos = v->len * juce::jmin (0.9f, random() * (a.stumble * 0.5f + m.slop * 0.25f));
-    v->semis = either() * a.wander + either() * m.slop * 4;
+    v->semis = own.pitch + either() * a.wander + either() * m.slop * 4;
     const float vel = clip01 (velocity * (1 + either() * m.slop * 0.4f));
-    v->gain = 1 - a.velocity + a.velocity * std::pow (vel, 1.5f);
+    v->gain = (1 - a.velocity + a.velocity * std::pow (vel, 1.5f)) * juce::Decibels::decibelsToGain (own.level) * (m.match ? matched (arm, *sample) : 1.0f);
     v->hold = set; v->sample = sample; v->arm = arm; v->take = take; v->note = note; v->order = ++order;
     v->env = v->punch = v->fade = 1; v->age = 0; v->dying = false; v->held = note >= 0; v->on = true;
 }

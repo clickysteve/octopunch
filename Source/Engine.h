@@ -27,7 +27,7 @@ struct MasterSettings
 {
     float punch = 0, squeeze = 0, ink = 0, dive = 0, pitch = 0 /*semitones*/, snip = 0, slop = 0, level = 1 /*gain*/;
     int through = 0, channel = 0;       // OutputStage mode; MIDI channel, 0 = any
-    bool limit = true;
+    bool limit = true, match = false;   // match: bring every sound to its arm's usual loudness
     float amount = 0.8f;                // how much of the output stage
     float echoSecs = 0.375f, echoRepeats = 0.4f, echoLevel = 1, caveSize = 0.6f, caveTone = 0.5f, caveLevel = 1, smashPump = 0.4f, smashGrit = 0.3f, smashLevel = 1;     // levels are gains
 };
@@ -99,6 +99,7 @@ private:
     };
     struct Tap { int arm; float velocity; int take, key; };       // arm -1: let go of the key
 
+    float matched (int arm, const Sample&) const;
     void hit (int arm, float velocity, int note, int take = -1);
     void noteOn (int note, float velocity); void noteOff (int note);
     void render (int from, int to);

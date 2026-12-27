@@ -190,19 +190,45 @@ void Card::filesDropped (const juce::StringArray& s, int, int)
 }
 
 // ---------- the waveform ----------
-Wave::Wave (OctoPunchProcessor& p) : proc (p) { setTitle ("Sample"); }
+Nudge::Nudge (const String& name, const String& u, double most, const String& tip) : unit (u)
+{
+    setTitle (name); setTooltip (tip); setSliderStyle (RotaryHorizontalVerticalDrag); setTextBoxStyle (NoTextBox, true, 0, 0); setRange (-most, most, 0.1);
+    setMouseDragSensitivity (300); setDoubleClickReturnValue (true, 0); setRepaintsOnMouseActivity (true); setWantsKeyboardFocus (true); setTextValueSuffix (" " + u);
+}
+void Nudge::paint (juce::Graphics& g)
+{
+    const auto& p = paintOf (*this); const auto r = getLocalBounds().toFloat().reduced (1); const double v = getValue();
+    g.setColour (isMouseOverOrDragging() ? p.faceOver : std::abs (v) > 0.04 ? p.chipOn : p.chip); g.fillRoundedRectangle (r, p.round);
+    g.setColour (p.words); g.drawRoundedRectangle (r, p.round, hasKeyboardFocus (true) ? p.line + 1 : p.line);
+    g.setFont (wordsOf (*this, 14, true)); g.drawFittedText ((v > 0.04 ? "+" : "") + String (std::abs (v) < 0.04 ? 0.0 : v, std::abs (v - std::round (v)) < 0.04 ? 0 : 1) + " " + unit, getLocalBounds().reduced (3, 0), juce::Justification::centred, 1, 0.75f);
+}
+
+Wave::Wave (OctoPunchProcessor& p) : proc (p)
+{
+    setTitle ("Sample");
+    for (auto* n : { &level, &pitch })
+    {
+        addChildComponent (n); const char* what = n == &level ? "level" : "pitch";
+        n->onDragStart = [this, what] { arm = proc.chosen; take = shown; picked = true; byHand = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown(); proc.touch (word (what)); };
+        n->onValueChange = [this, n] { auto t = proc.trimOf (arm, take); (n == &level ? t.level : t.pitch) = (float) n->getValue(); proc.setTrim (arm, take, t); };
+        n->onDragEnd = [this, what] { proc.settle (word (what)); if (byHand) proc.engine.tap (arm, 0.85f, take); };
+    }
+}
+void Wave::resized() { level.setBounds (number (0)); pitch.setBounds (number (1)); }
 juce::Rectangle<int> Wave::chip (int i) const { return { i * 28, getHeight() - kChips, 27, kChips }; }
 int Wave::handleAt (juce::Point<int> p) const
 {
     if (! picture().contains (p) || proc.takes (proc.chosen) == nullptr) return -1;
-    const float s = std::abs ((float) p.x - xOf (proc.value (proc.chosen, "start"))), e = std::abs ((float) p.x - xOf (proc.value (proc.chosen, "end")));
+    const float s = std::abs ((float) p.x - xOf (100 * proc.trimOf (proc.chosen, shown).start)), e = std::abs ((float) p.x - xOf (100 * proc.trimOf (proc.chosen, shown).end));
     return juce::jmin (s, e) > 9 ? -1 : s < e ? 0 : 1;
 }
 void Wave::look_()
 {
     const auto& s = proc.engine.seen[(size_t) proc.chosen.load()]; const auto t = proc.takes (proc.chosen); const int n = t == nullptr ? 0 : t->list.size();
-    if (const auto h = s.hits.load(); h != hitsWere) { hitsWere = h; if (holding < 0) shown = s.take.load(); }
+    if (const auto h = s.hits.load(); h != hitsWere) { hitsWere = h; if (holding < 0 && ! picked && ! level.isMouseOverOrDragging() && ! pitch.isMouseOverOrDragging()) shown = s.take.load(); repaint(); }
     shown = juce::jlimit (0, juce::jmax (0, n - 1), shown);
+    const auto own = proc.trimOf (proc.chosen, shown);
+    for (auto [c, v] : { std::pair { &level, own.level }, { &pitch, own.pitch } }) { c->setVisible (n > 0); if (! c->isMouseButtonDown() && std::abs (c->getValue() - v) > 0.001) c->setValue (v, juce::dontSendNotification); }
     const float head = s.head.load(); if (head != headWas) { headWas = head; repaint(); }
 }
 void Wave::paint (juce::Graphics& g)
@@ -214,7 +240,7 @@ void Wave::paint (juce::Graphics& g)
     else
     {
         const octo::Sample::Ptr s = t->list[juce::jlimit (0, t->list.size() - 1, shown)];
-        const float from = xOf (proc.value (arm, "start")), to = xOf (proc.value (arm, "end")), mid = r.getCentreY() + 9, tall = r.getHeight() * 0.5f - 13;
+        const auto own = proc.trimOf (arm, juce::jlimit (0, t->list.size() - 1, shown)); const float from = xOf (own.start * 100), to = xOf (own.end * 100), mid = r.getCentreY() + 9, tall = r.getHeight() * 0.5f - 13;
         const float a = juce::jmin (from, to), b = juce::jmax (from, to); const int n = (int) s->shape.size();
         const auto bright = col.interpolatedWith (p.wellWords, 0.25f);
         const bool back = proc.value (arm, "reverse") > 0.5f;
@@ -234,9 +260,9 @@ void Wave::paint (juce::Graphics& g)
             const float x = k == 0 ? from : to; g.setColour (p.handle); g.fillRect (x - 1.25f, r.getY() + 2, 2.5f, r.getHeight() - 4);
             juce::Path flag; const float d = k == 0 ? 1.0f : -1.0f; flag.addTriangle (x, r.getBottom() - 16, x + d * 13, r.getBottom() - 9, x, r.getBottom() - 2); g.fillPath (flag);
         }
-        if (const float h = proc.engine.seen[(size_t) arm].head.load(); h >= 0) { g.setColour (p.wellWords); g.fillRect (xOf (h * 100) - 1, r.getY() + 2, 2.0f, r.getHeight() - 4); }
+        if (const float h = proc.engine.seen[(size_t) arm].head.load(); h >= 0 && proc.engine.seen[(size_t) arm].take.load() == shown) { g.setColour (p.wellWords); g.fillRect (xOf (h * 100) - 1, r.getY() + 2, 2.0f, r.getHeight() - 4); }
         g.setFont (wordsOf (*this, 15, true)); g.setColour (p.wellWords);
-        g.drawFittedText (s->missing() ? "Missing: " + s->name : bare (s->name) + "   " + String (s->seconds(), s->seconds() < 10 ? 2 : 1) + " s" + (back ? "   backwards" : ""), picture().reduced (16, 5).removeFromTop (20).withTrimmedRight (30), juce::Justification::centredLeft, 1, 0.8f);
+        g.drawFittedText (s->missing() ? "Missing: " + s->name : bare (s->name) + "   " + String (s->seconds(), s->seconds() < 10 ? 2 : 1) + " s" + (back ? "   backwards" : ""), picture().reduced (16, 5).removeFromTop (20).withTrimmedRight (158), juce::Justification::centredLeft, 1, 0.8f);
         const auto x = bin().toFloat(); g.setColour (p.chip); g.fillRoundedRectangle (x, p.round); g.setColour (p.alarm); g.drawLine (x.getX() + 7, x.getY() + 7, x.getRight() - 7, x.getBottom() - 7, 3); g.drawLine (x.getRight() - 7, x.getY() + 7, x.getX() + 7, x.getBottom() - 7, 3);
         g.setColour (dropping ? p.handle : p.edge); g.drawRoundedRectangle (r, p.round > 0 ? 6.0f : 0.0f, 2);
     }
@@ -245,6 +271,7 @@ void Wave::paint (juce::Graphics& g)
     {
         const auto c = chip (i).toFloat().reduced (1); const bool more = i == n;
         g.setColour (more ? p.chipMore : i == shown ? p.chipOn : p.chip); g.fillRoundedRectangle (c, p.round); g.setColour (more ? p.chipMoreWords : p.words); g.drawRoundedRectangle (c, p.round, p.line);
+        if (const auto& e = proc.engine.seen[(size_t) arm]; ! more && n > 1 && e.head.load() >= 0 && e.take.load() == i) { g.setColour (p.alarm); g.fillRect (c.reduced (5, 0).removeFromBottom (4).translated (0, -2)); g.setColour (p.words); }      // the one that's playing
         g.setFont (wordsOf (*this, more ? 20.0f : 16.0f, true)); g.drawText (more ? String ("+") : String (i + 1), c, juce::Justification::centred);
     }
 }
@@ -259,28 +286,28 @@ String Wave::getTooltip()
 void Wave::mouseMove (const juce::MouseEvent& e) { setMouseCursor (handleAt (e.getPosition()) >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor); }
 void Wave::mouseDown (const juce::MouseEvent& e)
 {
-    const int arm = proc.chosen; const auto t = proc.takes (arm); const int n = t == nullptr ? 0 : t->list.size(); const auto p = e.getPosition();
+    const int chosen = proc.chosen; const auto t = proc.takes (chosen); const int n = t == nullptr ? 0 : t->list.size(); const auto p = e.getPosition();
     if (n < octo::kMaxTakes && chip (n).contains (p)) { if (onBrowse) onBrowse (true); return; }
-    for (int i = 0; i < n; ++i) if (chip (i).contains (p)) { shown = i; proc.engine.tap (arm, 0.85f, i); repaint(); return; }
+    for (int i = 0; i < n; ++i) if (chip (i).contains (p)) { shown = i; picked = true; proc.engine.tap (chosen, 0.85f, i); look_(); repaint(); return; }
     if (! picture().contains (p)) return;
     if (n == 0) { if (onBrowse) onBrowse (false); return; }
-    if (bin().contains (p)) { proc.removeTake (arm, shown); return; }
+    if (bin().contains (p)) { proc.removeTake (chosen, shown); return; }
     holding = handleAt (p);
-    if (holding >= 0) { proc.remember(); param (proc, OctoPunchProcessor::armId (arm, holding == 0 ? "start" : "end")).beginChangeGesture(); mouseDrag (e); }
-    else proc.engine.tap (arm, 0.85f, shown);
+    if (holding >= 0) { arm = chosen; take = shown; picked = true; proc.touch (word ("part")); }
+    else proc.engine.tap (chosen, 0.85f, shown);
 }
 void Wave::mouseDrag (const juce::MouseEvent& e)
 {
-    if (holding < 0) return;
-    const int arm = proc.chosen; const float at = juce::jlimit (0.0f, 100.0f, ((float) e.x - 8) / (float) (picture().getWidth() - 16) * 100);
-    auto& p = param (proc, OctoPunchProcessor::armId (arm, holding == 0 ? "start" : "end"));       // mouseDown has told the host already
-    p.setValueNotifyingHost (p.convertTo0to1 (juce::jlimit (0.0f, 100.0f, holding == 0 ? juce::jmin (at, proc.value (arm, "end") - 0.2f) : juce::jmax (at, proc.value (arm, "start") + 0.2f))));
+    if (holding < 0 || ! e.mouseWasDraggedSinceMouseDown()) return;
+    const float at = juce::jlimit (0.0f, 1.0f, ((float) e.x - 8) / (float) (picture().getWidth() - 16)); auto t = proc.trimOf (arm, take);
+    if (holding == 0) t.start = juce::jmax (0.0f, juce::jmin (at, t.end - 0.002f)); else t.end = juce::jmin (1.0f, juce::jmax (at, t.start + 0.002f));
+    proc.setTrim (arm, take, t);
     repaint();
 }
 void Wave::mouseUp (const juce::MouseEvent&)
 {
     if (holding < 0) return;
-    param (proc, OctoPunchProcessor::armId (proc.chosen, holding == 0 ? "start" : "end")).endChangeGesture(); holding = -1; proc.engine.tap (proc.chosen, 0.85f, shown);
+    proc.settle (word ("part")); holding = -1; proc.engine.tap (arm, 0.85f, take);
 }
 void Wave::filesDropped (const juce::StringArray& s, int, int)
 {
@@ -294,6 +321,7 @@ const std::array<KnobSpec, 12>& armSpecs() { static const std::array<KnobSpec, 1
     { "attack", "ATTACK", "Fades the start in. Takes the click off." }, { "decay", "DECAY", "How long before it has died away. All the way up plays the whole sample." }, { "tone", "TONE", "Left: darker. Right: thinner." },
     { "peak", "PEAK", "Makes TONE's filter whistle" }, { "drive", "DRIVE", "Saturation" }, { "crush", "CRUSH", "Fewer bits, lower sample rate" },
     { "velocity", "VELOCITY", "How much harder hits are louder. At 0% they are all the same." }, { "wander", "RND PITCH", "Every hit is tuned slightly differently" }, { "stumble", "RND START", "Every hit starts from a slightly different place" } } }; return a; }
+const char* const matchTip = "Evens out how loud the samples are, so nothing you load or shuffle in is lost or leaps out. The files aren't changed.";
 const std::array<KnobSpec, 5>& armChoices() { static const std::array<KnobSpec, 5> a { {
     { "play", "PLAY", "One shot: always to the end. Held: stops when the note does." }, { "overlap", "OVERLAP", "How many hits of this arm can ring at once" },
     { "choke", "CHOKE", "Arms in the same group cut each other off, as open and closed hats do" }, { "pick", "VARIATIONS", "How it chooses between variations" }, { "out", "OUTPUT", "The main mix, or this arm's own output into your DAW" } } }; return a; }
@@ -316,7 +344,8 @@ Board::Board (OctoPunchProcessor& p) : proc (p), stage (p), mixer (p), wave (p),
     for (const auto& s : armChoices())
         addAndMakeVisible (armPickers.add (new Picker (p, id (s.id), s.label, s.tip)));
     for (const auto& s : macroSpecs()) { auto* k = macros.add (new Knob (p, s.id, s.label, s.tip)); addAndMakeVisible (k); k->tint (seaLight.brighter (0.8f)); }
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &reverse, &limit, &load, &roll, &through, &channel, &kit, &prev, &next, &save, &folder, &shuffle, &undo }) addAndMakeVisible (c);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &reverse, &limit, &load, &roll, &through, &channel, &kit, &prev, &next, &save, &folder, &shuffle, &match, &undo }) addAndMakeVisible (c);
+    match.attach (param (p, "match")); match.setTooltip (matchTip);
     limit.attach (param (p, "limit")); limit.setTooltip ("Rounds off peaks so the kit can't clip"); reverse.setTooltip ("Play it backwards");
     wave.onBrowse = [this] (bool more) { browse (proc.chosen, more); };
     load.onClick = [this] { browse (proc.chosen, false); }; load.setTooltip ("Find a sample for this arm. Choose several to get variations.");
@@ -349,7 +378,7 @@ void Board::wear (int which)
     if (view = skins::make (which, *this); view != nullptr) { addAndMakeVisible (*view); view->setBounds (getLocalBounds()); view->turnTo (view->opening()); asker.toFront (false); chosenSeen = -1; }
     else
     {
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &stage, &kit, &prev, &next, &save, &folder, &shuffle, &undo, &soundTab, &mixerTab, &buildTab, &skin }) c->setVisible (true);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &stage, &kit, &prev, &next, &save, &folder, &shuffle, &match, &undo, &soundTab, &mixerTab, &buildTab, &skin }) c->setVisible (true);
         chosenSeen = -1; showMixer (proc.mixing);
     }
     if (building) builder.open();
@@ -374,7 +403,7 @@ void Board::resized()
     stage.setBounds (0, 0, W, Stage::H); asker.setBounds (getLocalBounds());
     for (int i = 0; i < octo::kArms; ++i) cards[i]->setBounds (i * 140, kCards, 140, kPanel - kCards - 6);
     prev.setBounds (736, 14, 32, 32); kit.setBounds (772, 14, 224, 32); next.setBounds (1000, 14, 32, 32); save.setBounds (1036, 14, 72, 32);
-    folder.setBounds (772, 52, 122, 32); shuffle.setBounds (898, 52, 134, 32); undo.setBounds (1036, 52, 72, 32);
+    folder.setBounds (772, 52, 122, 32); shuffle.setBounds (898, 52, 72, 32); match.setBounds (973, 52, 60, 32); undo.setBounds (1036, 52, 72, 32);
 
     wave.setBounds (14, kPanel + 12, 384, 136); load.setBounds (240, kPanel + 118, 66, 30); roll.setBounds (310, kPanel + 118, 88, 30);
     const int w = 90, y1 = kPanel + 154, y2 = kPanel + 199;
@@ -399,7 +428,7 @@ void Board::paint (juce::Graphics& g)
 }
 void Board::choose (int arm)
 {
-    proc.chosen = arm; wave.shown = 0; look_();
+    proc.chosen = arm; wave.start(); look_();
 }
 void Board::build (bool on) { if (on) builder.open(); else builder.close(); }
 void Board::look_()

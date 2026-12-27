@@ -93,6 +93,16 @@ static void variations()
         bool twice = false; for (size_t i = 0; i < t.size(); ++i) { ++n[(size_t) t[i]]; twice = twice || (i > 0 && t[i] == t[i - 1]); }
         CHECK (! twice); for (int c : n) CHECK (c > 25);
     }
+    // each has a part, a tuning and a level of its own, and shares its audio with the one it was made from
+    {
+        const auto ramp = sound ([] (int i) { return (float) i / 48000; }, 48000); Rig r; r.e.shelf.put (0, takes ({ ramp, ramp->with ({ 0.5f, 0.75f, 0, 0 }), ramp->with ({ 0, 1, 12, 0 }), ramp->with ({ 0, 1, 0, -6.0206f }) }));
+        CHECK (r.e.shelf.get (0)->list[1]->audio.getReadPointer (0) == ramp->audio.getReadPointer (0));
+        const auto one = [&] (int take) { r.e.reset(); r.e.tap (0, 1, take); return r.play (30000, {}); };
+        const auto plain = one (0), part = one (1), high = one (2), quiet = one (3); const float scale = plain.getSample (0, 12000) / 0.25f;
+        NEAR (part.getSample (0, 4800) / scale, 0.6, 0.002); CHECK (peak (part, 12100, 30000) < 1.0e-4f); NEAR (high.getSample (0, 6000) / scale, 0.25, 0.002); NEAR (quiet.getSample (0, 12000) / scale, 0.125, 0.002);
+        r.s.arm[0].start = 0.5f; const auto both = one (1); NEAR (both.getSample (0, 2400) / scale, 0.675, 0.002); CHECK (peak (both, 6100, 30000) < 1.0e-4f);       // the arm's start is within it
+        const Trim silly = Trim { std::nanf (""), -3, 900, -900 }.sane(); CHECK (silly.start == 0 && silly.end > 0 && silly.pitch == Trim::kPitch && silly.level == -Trim::kLevel);
+    }
     // choosing one from the window
     Rig r; r.e.shelf.put (0, four); r.e.tap (0, 1, 2); r.play (64, {}); NEAR (r.e.seen[0].take.load(), 2, 0);
 }
@@ -102,6 +112,23 @@ static void dynamics()
     r.s.arm[0].velocity = 0; l = levels (r, 0, 2, [] (int i) { return i == 0 ? 0.1f : 1.0f; }); NEAR (l[0], l[1], 1.0e-4);
     NEAR (r.e.seen[0].velocity.load(), 1, 0.01);
     r.s.arm[0].level = 0.5f; r.s.arm[0].pan = -1; r.e.reset(); const auto b = r.play (4000, { { 0, 36, 1 } }); CHECK (peak (b, 1000, 3000, 0) > 0.1f); CHECK (peak (b, 1000, 3000, 1) < 0.001f);
+}
+// Loud and quiet recordings of the same thing come out alike, only when asked, and never clipped.
+static void matching()
+{
+    const auto tone = [] (float v, double hz, double rate = 48000, int channels = 1) { auto s = sound ([=] (int i) { return v * (float) std::sin (6.283185 * hz * i / rate); }, (int) (rate / 4), rate, channels); s->listen(); return s; };
+    const auto loudest = [] (Rig& r, int arm, int take) { r.e.reset(); r.e.tap (arm, 1, take); return peak (r.play (9600, {}), 0, 9600); };
+    Rig r; r.e.shelf.put (1, takes ({ tone (0.5f, 1000), tone (0.05f, 1000), tone (0.5f, 1000)->with ({ 0, 1, 0, -6.0206f }) }));
+    const float a = loudest (r, 1, 0), b = loudest (r, 1, 1); NEAR (a / b, 10, 0.05);
+    r.s.master.match = true; const float c = loudest (r, 1, 0), d = loudest (r, 1, 1); NEAR (c / d, 1, 0.02); CHECK (c <= 1.001f); NEAR (loudest (r, 1, 2) / c, 0.5, 0.01);     // its own level still counts
+    // layers keep their distance
+    r.s.arm[1].pick = Pick::byVelocity; NEAR (loudest (r, 1, 0) / loudest (r, 1, 1), 10, 0.05); r.s.arm[1].pick = Pick::inTurn;
+    // the hat's usual is quieter than the kick's; the sample rate and a second channel make no difference
+    r.e.shelf.put (0, takes ({ tone (0.1f, 1000) })); r.e.shelf.put (2, takes ({ tone (0.1f, 1000) })); CHECK (loudest (r, 0, 0) > 2 * loudest (r, 2, 0));
+    NEAR (10 * std::log10 (tone (0.3f, 1000, 96000)->loud / tone (0.3f, 1000)->loud), 0, 0.1); NEAR (tone (0.3f, 1000, 48000, 2)->loud, tone (0.3f, 1000)->loud, 1.0e-4); NEAR (10 * std::log10 (tone (1, 997)->loud), -3.01 + 0.69, 0.1);       // as BS.1770 has it
+    // a click with a lot of silence round it isn't pushed over the top, silence stays silent, and only the part that plays counts
+    auto click = sound ([] (int i) { return i < 20 ? 0.9f : 0.0f; }, 9600); click->listen(); r.e.shelf.put (0, takes ({ click, flat (0) })); CHECK (loudest (r, 0, 0) <= 1.001f); CHECK (loudest (r, 0, 1) == 0);
+    auto two = sound ([] (int i) { return (i < 24000 ? 0.9f : 0.03f) * (float) std::sin (0.13 * i); }, 48000); two->listen(); const auto tail = two->with ({ 0.5f, 1, 0, 0 }); CHECK (tail->loud < two->loud * 0.01f); CHECK (tail->peak < 0.04f); NEAR (tail->with ({})->loud, two->loud, 1.0e-6);
 }
 static void choking()
 {
@@ -256,7 +283,7 @@ static void speed()
 }
 int main (int argc, char** argv)
 {
-    runAll ({ { "timing", timing }, { "notes", notes }, { "variations", variations }, { "dynamics", dynamics }, { "choking", choking }, { "overlap", overlap }, { "shaping", shaping }, { "rates", rates }, { "holding", holding }, { "routing", routing },
+    runAll ({ { "timing", timing }, { "notes", notes }, { "variations", variations }, { "dynamics", dynamics }, { "matching", matching }, { "choking", choking }, { "overlap", overlap }, { "shaping", shaping }, { "rates", rates }, { "holding", holding }, { "routing", routing },
               { "knobs", knobs }, { "mixing", mixing }, { "punishment", punishment }, { "manners", manners }, { "speed", speed } }, argc > 1 ? argv[1] : "");
     return failures != 0;
 }

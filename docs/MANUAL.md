@@ -25,6 +25,8 @@ plays, the line under the logo says so.
 ## One arm
 
 - **Waveform**: drag the flags to set start and end, click it to hear it, and the red cross takes that sample away.
+- **Each variation has its own** start and end, level and tuning. Click its number under the waveform to work on it, then drag the flags or the
+  two numbers at the top right (**dB** and **st**, for semitones; double-click for none). They add to the arm's LEVEL and PITCH. A line under a number shows which one is playing.
 - **PLAY**: *One shot* always runs to the end. *While held* stops with the note. *Loop held* repeats until then.
 - **OVERLAP**: how many hits of this arm can ring at once. *Cuts itself* is right for most hats and 808s.
 - **CHOKE**: arms with the same number stop each other. The two hats start in group 1.
@@ -151,7 +153,17 @@ The first two arrows change kit and the other two choose an arm. Down the right-
 ## Shuffling
 
 **FOLDER** chooses a folder; everything in it and below it is sorted by name. **SHUFFLE** deals every unlocked arm a new
-sound that suits it. If it picks a long break, it plays one sixteenth of it. **UNDO** goes back up to 30 steps.
+sound that suits it. If it picks a long break, it plays one sixteenth of it. **UNDO** takes back the last thing you did.
+
+**MATCH** evens out how loud the samples are, so a quiet one isn't lost and a loud one doesn't leap out. Each arm has its own idea of loud enough: a hat
+stays quieter than a kick. The files aren't changed, nothing is turned up so far that it clips, and variations chosen *By velocity* keep their differences.
+It's off until you press it, and it is saved with the kit. In **Fight night** it's under KIT.
+
+## Undo
+
+**UNDO**, or Cmd-Z, goes back one step at a time: a knob you turned, a flag you dragged, a sound you loaded, a whole shuffle. Turning the same knob again
+straight away counts as one step. It remembers up to 200 steps, and up to 30 changes of sound among them. Mute, solo, lock, notes and outputs aren't included, and
+nor are the Launchpad's hold-down effects, which go back by themselves.
 
 ## Kits and projects
 

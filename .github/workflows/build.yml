@@ -41,7 +41,7 @@ jobs:
       # the speed part is skipped: a shared runner can't measure time
       - name: Tests
         run: |
-          for part in timing notes variations dynamics choking overlap shaping rates holding routing knobs mixing punishment manners; do ./build/EngineTests "$part"; done
+          for part in timing notes variations dynamics matching choking overlap shaping rates holding routing knobs mixing punishment manners; do ./build/EngineTests "$part"; done
           ./build/ProcessorTests
           ./build/HostTests_artefacts/Release/HostTests "build/OctoPunch_artefacts/Release/VST3/Octo Punch.vst3"
       - name: auval
@@ -75,7 +75,7 @@ jobs:
       - name: Build
         run: cmake --build build --target OctoPunch_VST3 OctoPunch_CLAP EngineTests --parallel 2
       - name: Tests
-        run: for part in timing notes variations dynamics choking overlap shaping rates holding routing knobs mixing punishment manners; do ./build/EngineTests "$part"; done
+        run: for part in timing notes variations dynamics matching choking overlap shaping rates holding routing knobs mixing punishment manners; do ./build/EngineTests "$part"; done
       - name: pluginval (VST3)
         run: |
           curl -fL "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip" -o pluginval.zip

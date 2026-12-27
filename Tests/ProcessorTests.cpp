@@ -225,9 +225,75 @@ static void skinsToo()
     for (int skin = 0; skin < skins::kSkins; ++skin) on ([&] { board().wear (skin); board().drummer().advance (0.016); e.reset(); e.reset (p->createEditor()); });       // closed in the middle of a frame
     on ([&] { e.reset(); });
 }
+static juce::var manifestOf (const File&); static juce::var instrument (const juce::var&, const String&);
+static File zipOf (const String&, const String&, const String&, const std::vector<std::pair<String, File>>&, const String& extra = {}, const String& extraText = {});
+// Turning a knob is a step back too: one for each turn, and none for the plugin's own doings.
+static void steps()
+{
+    Plug p; const auto turn = [&] (const String& id, std::vector<float> to) { on ([&] { auto& q = *p->apvts.getParameter (id); q.beginChangeGesture(); for (float v : to) q.setValueNotifyingHost (q.convertTo0to1 (v)); q.endChangeGesture(); }); };
+    const auto now = [&] (const char* id) { float v = 0; on ([&] { v = p->value (String (id)); }); return v; }; const auto back = [&] { bool yes = false; on ([&] { yes = p->goBack(); }); return yes; };
+    CHECK (! back());
+    turn ("a1_pitch", { 1, 2, 5 }); turn ("a2_drive", { 40 }); turn ("ink", { 30 }); turn ("echoRepeats", { 80 }); turn ("a1_reverse", { 1 });
+    CHECK (back()); NEAR (now ("a1_reverse"), 0, 0); NEAR (now ("echoRepeats"), 80, 0.1); CHECK (back()); NEAR (now ("echoRepeats"), 40, 0.1); CHECK (back()); NEAR (now ("ink"), 0, 0.1); NEAR (now ("a2_drive"), 40, 0.1);
+    CHECK (back()); NEAR (now ("a2_drive"), 0, 0.1); NEAR (now ("a1_pitch"), 5, 0.01); CHECK (back()); NEAR (now ("a1_pitch"), 0, 0.01); CHECK (! back());
+    // straight away again is the same step, later is another; nowhere is none
+    turn ("a1_pitch", { 1 }); turn ("a1_pitch", { 2 }); juce::Thread::sleep (700); turn ("a1_pitch", { 3 }); turn ("a3_tone", {}); turn ("a3_tone", { 20, 0 }); CHECK (back()); NEAR (now ("a1_pitch"), 2, 0.01); CHECK (back()); NEAR (now ("a1_pitch"), 0, 0.01); CHECK (! back());
+    // mute, solo and notes belong to the project; a throw from the Launchpad comes back by itself
+    turn ("a1_mute", { 1 }); on ([&] { p->set (0, "note", 50); p->setInPassing ("ink", 90); p->setInPassing ("ink", 0); }); CHECK (! back());
+    // the complaint: a new kit, then some knobs, then UNDO. The kit stays.
+    on ([&] { p->loadFactory (3); }); const auto snare = p.name (1); turn ("a2_level", { -12 }); CHECK (back()); CHECK (p.name (1) == snare); NEAR (now ("a2_level"), -5, 0.1); CHECK (back()); CHECK (p.name (1) != snare); CHECK (! back());
+    // there is an end to it, sooner for sounds than for knobs
+    int n = 0; on ([&] { for (int i = 0; i < 300; ++i) { p->remember(); p->setInPassing ("a1_pitch", (float) (i % 40) * 0.5f - 9.9f); } while (p->goBack()) ++n; }); CHECK (n > 100 && n <= 200);
+    n = 0; on ([&] { for (int i = 0; i < 80; ++i) p->loadFactory (i % 5); while (p->goBack()) ++n; }); CHECK (n >= 28 && n <= 30);
+    // and through the window's own controls, whichever skin it wears
+    std::unique_ptr<juce::AudioProcessorEditor> e; on ([&] { e.reset (p->createEditor()); auto& b = static_cast<OctoPunchEditor*> (e.get())->board; b.wear (skins::fightNight); b.choose (3); b.look_();
+        for (auto* c : b.view->getChildren()) if (auto* k = dynamic_cast<Ctl*> (c); k != nullptr && k->isVisible() && k->name == "PITCH") { k->value.setText ("7", juce::sendNotificationSync); NEAR (p->value (3, "pitch"), 7, 0.01); CHECK (p->goBack()); NEAR (p->value (3, "pitch"), 0, 0.01); ++n; }
+        CHECK (n > 28); e.reset(); });
+}
+// A variation's own part, tuning and level: they go wherever it goes.
+static void trims()
+{
+    Plug p; const auto a = wav ("a.wav", 200, 1), b = wav ("b.wav", 400, 1), c = wav ("c.wav", 600, 1); on ([&] { p->emptyKit(); p->load (0, { a, b, c }, false); }); CHECK (until ([&] { return p.count (0) == 3; }));
+    const auto of = [&] (int arm, int take) { Trim t; on ([&] { t = p->trimOf (arm, take); }); return t; }; const Trim mine { 0.25f, 0.5f, 7, -4.5f };
+    on ([&] { p->touch ("x"); p->setTrim (0, 1, mine); p->settle ("x"); }); CHECK (of (0, 1) == mine); CHECK (of (0, 0) == Trim()); CHECK (of (0, 2) == Trim());
+    on ([&] { p->goBack(); }); CHECK (of (0, 1) == Trim()); on ([&] { p->touch ("x"); p->setTrim (0, 1, mine); p->settle ("x"); p->moveTake (0, 1, 4); }); CHECK (of (4, 0) == mine); on ([&] { p->setAside (4, 0); p->takeBack (0, 0, 0, 0); }); CHECK (of (0, 0) == mine); CHECK (p.name (0) == "b.wav");
+    // the same file twice, trimmed two ways, there and back in a kit; and it is only in there once
+    const Trim other { 0.5f, 1, -3, 2 }; on ([&] { OctoPunchProcessor::Sounds s; s.add (p->takes (0)->list[0]); p->place (0, s, 1); p->setTrim (0, 1, other); });
+    const auto f = OctoPunchProcessor::kitFile ("Trimmed"); on ([&] { p->set (String ("match"), 1); CHECK (p->saveKit (f, "Trimmed")); p->loadFactory (1); NEAR (p->value (String ("match")), 0, 0); p->loadKitFile (f); }); CHECK (until ([&] { return p->kitName() == "Trimmed"; }));
+    const auto close = [] (Trim x, Trim y) { return std::abs (x.start - y.start) + std::abs (x.end - y.end) + std::abs (x.pitch - y.pitch) + std::abs (x.level - y.level) < 1.0e-4f; };
+    CHECK (p.count (0) == 4); CHECK (close (of (0, 0), mine)); CHECK (close (of (0, 1), other)); CHECK (of (0, 2) == Trim()); on ([&] { NEAR (p->value (String ("match")), 1, 0); CHECK (p->takes (0)->list[0]->audio.getReadPointer (0) == p->takes (0)->list[1]->audio.getReadPointer (0)); }); CHECK (manifestOf (f)["samples"].size() == 3);
+    // and in a project, whose sound is the same afterwards
+    const auto before = p.play ({ 36 }); juce::MemoryBlock saved; on ([&] { p->getStateInformation (saved); }); { Plug q; on ([&] { q->setStateInformation (saved.getData(), (int) saved.getSize()); CHECK (close (q->trimOf (0, 1), other)); }); CHECK (differ (before, q.play ({ 36 })) < 1.0e-4f); }
+    // an old project narrowed the whole arm. It sounds the same, and taking hold of one leaves the others where they were
+    on ([&] { p->emptyKit(); p->load (0, { a, b }, false); }); CHECK (until ([&] { return p.count (0) == 2; })); on ([&] { p->set (0, "start", 50); p->set (0, "end", 75); }); CHECK (close (of (0, 1), { 0.5f, 0.75f, 0, 0 })); const auto was = p.play ({ 36 });
+    on ([&] { p->setTrim (0, 1, { 0.6f, 0.75f, 0, 0 }); NEAR (p->value (0, "start"), 0, 0); NEAR (p->value (0, "end"), 100, 0); }); CHECK (close (of (0, 0), { 0.5f, 0.75f, 0, 0 })); CHECK (differ (was, p.play ({ 36 })) < 1.0e-4f);
+    on ([&] { p->setTrim (0, 9, mine); p->setTrim (5, 0, mine); }); CHECK (p.count (5) == 0);       // nonsense
+    // a kit that has been tampered with
+    auto m = manifestOf (f); auto* spoiled = instrument (m, "kick")["samples"][0]["ext"]["octo-punch"]["trim"].getDynamicObject(); CHECK (spoiled != nullptr); if (spoiled != nullptr) { spoiled->setProperty ("start", 40); spoiled->setProperty ("end", "x"); spoiled->setProperty ("pitch", -1.0e30); }
+    juce::ZipFile z (f); std::vector<std::pair<String, File>> files; for (int i = 0; i < z.getNumEntries(); ++i) if (const auto n = z.getEntry (i)->filename; n != "manifest.json") { z.uncompressEntry (i, room.getChildFile ("taken apart")); files.emplace_back (n, room.getChildFile ("taken apart/" + n)); }
+    if (auto* o = m["kit"].getDynamicObject()) o->setProperty ("name", "Spoiled"); const auto bad = zipOf ("spoiled.kit.zip", "manifest.json", juce::JSON::toString (m), files); on ([&] { p->loadKitFile (bad); }); CHECK (until ([&] { return p->kitName() == "Spoiled"; })); const auto t = of (0, 0); CHECK (t.start < 1 && t.end > t.start && t.pitch == -24);
+}
+// The flags and numbers on the waveform, with a mouse that isn't there.
+static void waveform()
+{
+    Plug p; const auto a = wav ("a.wav", 200, 1), b = wav ("b.wav", 400, 1); on ([&] { p->emptyKit(); p->load (0, { a, b }, false); }); CHECK (until ([&] { return p.count (0) == 2; }));
+    on ([&]
+    {
+        look::Look worn; Wave w (*p.p); w.setLookAndFeel (&worn); w.setBounds (0, 0, 384, 136); w.look_(); const auto src = juce::Desktop::getInstance().getMainMouseSource();
+        const auto mouse = [&] (float x, float y, float fromX, bool moved) { return juce::MouseEvent (src, { x, y }, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, &w, &w, juce::Time(), { fromX, y }, juce::Time(), 1, moved); };
+        const auto drag = [&] (float from, float to) { w.mouseDown (mouse (from, 50, from, false)); w.mouseDrag (mouse (to, 50, from, true)); w.mouseUp (mouse (to, 50, from, true)); };
+        w.mouseDown (mouse (30, 120, 30, false)); NEAR (w.shown, 1, 0);        // the second one
+        drag (8, 100); drag (376, 284); const auto t = p->trimOf (0, 1); NEAR (t.start, 0.25, 0.001); NEAR (t.end, 0.75, 0.001); CHECK (p->trimOf (0, 0) == Trim());
+        p->engine.seen[0].take = 0; p->engine.seen[0].hits++; w.look_(); NEAR (w.shown, 1, 0);        // and the sequencer doesn't take it away again
+        for (auto* c : w.getChildren()) if (auto* n = dynamic_cast<Nudge*> (c)) { CHECK (n->isVisible()); const juce::Slider::ScopedDragNotification held (*n); n->setValue (n->unit == "dB" ? -6 : 5, juce::sendNotificationSync); }
+        NEAR (p->trimOf (0, 1).level, -6, 0.01); NEAR (p->trimOf (0, 1).pitch, 5, 0.01); CHECK (p->trimOf (0, 0) == Trim());
+        p->goBack(); p->goBack(); CHECK (p->trimOf (0, 1) == t); p->goBack(); NEAR (p->trimOf (0, 1).end, 1, 0); p->goBack(); CHECK (p->trimOf (0, 1) == Trim());
+        w.mouseDown (mouse (8, 50, 8, false)); w.mouseUp (mouse (8, 50, 8, false)); CHECK (p->trimOf (0, 1) == Trim()); w.setLookAndFeel (nullptr);
+    });
+}
 // ---------- kits from elsewhere ----------
 static String hashOf (const File& f) { return juce::SHA256 (f).toHexString(); }
-static File zipOf (const String& name, const String& entry, const String& json, const std::vector<std::pair<String, File>>& more, const String& extra = {}, const String& extraText = {})
+static File zipOf (const String& name, const String& entry, const String& json, const std::vector<std::pair<String, File>>& more, const String& extra, const String& extraText)
 {
     juce::ZipFile::Builder z; const auto text = [&] (const String& at, const String& t) { z.addEntry (new juce::MemoryInputStream (t.toRawUTF8(), t.getNumBytesAsUTF8(), true), 0, at, juce::Time (2026, 0, 1, 0, 0)); };
     text (entry, json); if (extra.isNotEmpty()) text (extra, extraText); for (auto& [at, file] : more) z.addFile (file, 0, at);
@@ -362,7 +428,7 @@ int main (int argc, char** argv)
     room = File::getSpecialLocation (File::tempDirectory).getNonexistentChildFile ("octopunch-tests", ""); room.createDirectory();
     Places::kits() = room.getChildFile ("kits"); Places::crate() = room.getChildFile ("crate.txt"); Places::skin() = room.getChildFile ("settings/skin.txt"); Places::launchpad() = room.getChildFile ("settings/launchpad.txt"); Places::gridTheory() = room.getChildFile ("Instruments");
     if (argc == 3 && String (argv[2]).endsWith (".zip")) { fromCore (File::getCurrentWorkingDirectory().getChildFile (argv[2])); std::cout << (failures == 0 ? "ok      a kit from slopfactory-core\n" : "BROKEN  a kit from slopfactory-core\n"); room.deleteRecursively(); return failures != 0; }
-    const std::vector<Test> all { { "factory", factory }, { "loading", loading }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo }, { "strangers", strangers }, { "oldBreakery", oldBreakery }, { "building", building }, { "builderWindow", builderWindow }, { "launchpads", launchpads } };
+    const std::vector<Test> all { { "factory", factory }, { "loading", loading }, { "steps", steps }, { "trims", trims }, { "waveform", waveform }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo }, { "strangers", strangers }, { "oldBreakery", oldBreakery }, { "building", building }, { "builderWindow", builderWindow }, { "launchpads", launchpads } };
     std::vector<Test> these; for (int i = 1; i < argc; ++i) for (auto& t : all) if (String (argv[i]) == t.name) these.push_back (t);
     if (these.empty()) { these = all; if (argc > 1) left = File::getCurrentWorkingDirectory().getChildFile (argv[1]); }
     std::thread t ([&] { runAll (these);

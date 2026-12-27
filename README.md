@@ -32,7 +32,7 @@ The kit menu can also add Octo Punch to Grid Theory's instrument list, so its CC
 
 ## What each arm can do
 
-Up to eight variations, played in turn, at random or by velocity · start and end · reverse · pitch, attack, decay · filter,
+Up to eight variations, played in turn, at random or by velocity, each with its own start, end, level and tuning · loudness matching · reverse · pitch, attack, decay · filter,
 drive, crush · random pitch and start · choke groups · overlap · one-shot, held or looped · mute, solo, lock · two MIDI notes ·
 its own stereo output
 

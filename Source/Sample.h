@@ -4,11 +4,21 @@
 
 namespace octo
 {
+// What one variation has to itself, on top of what its arm does: which part of the file it is, its tuning and its level.
+struct Trim
+{
+    float start = 0, end = 1, pitch = 0, level = 0;         // 0..1 of the file, semitones, dB
+    bool operator== (const Trim& o) const { return start == o.start && end == o.end && pitch == o.pitch && level == o.level; }
+    bool operator!= (const Trim& o) const { return ! (*this == o); }
+    Trim sane() const;                                      // within its limits, and at least something to play
+    static constexpr float kPitch = 24, kLevel = 24, kLeast = 0.0005f;
+};
+
 struct Sample : juce::ReferenceCountedObject
 {
     using Ptr = juce::ReferenceCountedObjectPtr<Sample>;
     juce::String name, path, sha;               // path: where it came from; only ever a hint
-    juce::MemoryBlock bytes;                    // the file itself, kept so a project or a kit can carry it
+    juce::MemoryBlock bytes;                    // the file itself, kept so a project or a kit can carry it. Ask file() for it.
     juce::AudioBuffer<float> audio;             // one or two channels
     double rate = 44100;
     std::vector<juce::Range<float>> shape;      // for drawing
@@ -17,6 +27,12 @@ struct Sample : juce::ReferenceCountedObject
     bool missing() const noexcept { return length() == 0; }   // a project remembers it, but it wasn't there
     double seconds() const noexcept { return length() / rate; }
     juce::String extension() const;
+    const juce::MemoryBlock& file() const noexcept { return whole != nullptr ? whole->bytes : bytes; }
+
+    Trim trim;
+    Ptr with (const Trim&);                     // the same sound trimmed another way. It shares the audio, so there may be as many as you like.
+    float loud = 0, peak = 0;                   // how loud the trimmed part sounds (mean square, weighted for the ear) and its highest point. 0: silent, or nobody listened
+    void listen();                              // works those out; fromBytes() has done it already
 
     static constexpr juce::int64 kMostBytes = 64 << 20;     // the same as a Slop Factory kit allows for one file
     static constexpr double kMostSeconds = 600;
@@ -25,6 +41,11 @@ struct Sample : juce::ReferenceCountedObject
     static Ptr fromBytes (juce::MemoryBlock&&, const juce::String& name, const juce::String& path, juce::String& why);
     static juce::String wildcard();             // "*.wav;*.aif..." for whatever this machine can read
     static bool looksReadable (const juce::File&);
+private:
+    struct Heard { int block = 1; std::vector<float> power, peak; };      // every few milliseconds, so that a new trim needn't go through the whole file
+    std::shared_ptr<const Heard> heard;
+    Ptr whole;                                  // whose audio and bytes these are, if not its own
+    void measure();
 };
 
 struct Takes : juce::ReferenceCountedObject

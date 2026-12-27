@@ -15,8 +15,8 @@ bool Sample::looksReadable (const juce::File& f) { return formats().findFormatFo
 
 juce::String Sample::extension() const
 {
-    const auto* d = static_cast<const char*> (bytes.getData());
-    const auto is = [&] (const char* word, size_t at) { return bytes.getSize() >= at + 4 && std::memcmp (d + at, word, 4) == 0; };
+    const auto* d = static_cast<const char*> (file().getData());
+    const auto is = [&] (const char* word, size_t at) { return file().getSize() >= at + 4 && std::memcmp (d + at, word, 4) == 0; };
     if (is ("RIFF", 0)) return "wav";
     if (is ("FORM", 0)) return "aif";
     if (is ("fLaC", 0)) return "flac";
@@ -63,7 +63,66 @@ Sample::Ptr Sample::fromBytes (juce::MemoryBlock&& b, const juce::String& name, 
         if (s->audio.getNumChannels() > 1) m = m.getUnionWith (s->audio.findMinMax (1, a, juce::jmin (z, s->length()) - a));
         s->shape.push_back (m);
     }
+    s->listen();
     return s;
+}
+
+Trim Trim::sane() const
+{
+    const auto fix = [] (float x, float lo, float hi, float otherwise) { return std::isfinite (x) ? juce::jlimit (lo, hi, x) : otherwise; };
+    Trim t { fix (start, 0, 1 - kLeast, 0), fix (end, kLeast, 1, 1), fix (pitch, -kPitch, kPitch, 0), fix (level, -kLevel, kLevel, 0) };
+    t.end = juce::jmax (t.end, t.start + kLeast);
+    return t;
+}
+
+Sample::Ptr Sample::with (const Trim& t)
+{
+    Ptr s = new Sample;
+    s->name = name; s->path = path; s->sha = sha; s->rate = rate; s->shape = shape; s->heard = heard; s->trim = t.sane();
+    s->whole = whole != nullptr ? whole : Ptr (this);
+    if (length() > 0) s->audio.setDataToReferTo (const_cast<float* const*> (audio.getArrayOfReadPointers()), audio.getNumChannels(), length());      // nobody ever writes to it
+    s->measure();
+    return s;
+}
+
+// The two filters of ITU-R BS.1770, which stand in for an ear: a lift at the top, and less of the very bottom.
+void Sample::listen()
+{
+    if (length() == 0) return;
+    struct Biquad { double b0, b1, b2, a1, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0; double operator() (double x) { const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; } };
+    const double pi = juce::MathConstants<double>::pi, k1 = std::tan (pi * juce::jmin (0.45, 1681.97 / rate)), vh = std::pow (10.0, 3.99984 / 20), vb = std::pow (vh, 0.49967), n1 = 1 + k1 / 0.70718 + k1 * k1;
+    const double k2 = std::tan (pi * 38.1355 / rate), n2 = 1 + k2 / 0.50033 + k2 * k2;
+    const Biquad shelf { (vh + vb * k1 / 0.70718 + k1 * k1) / n1, 2 * (k1 * k1 - vh) / n1, (vh - vb * k1 / 0.70718 + k1 * k1) / n1, 2 * (k1 * k1 - 1) / n1, (1 - k1 / 0.70718 + k1 * k1) / n1 };
+    const Biquad rumble { 1, -2, 1, 2 * (k2 * k2 - 1) / n2, (1 - k2 / 0.50033 + k2 * k2) / n2 };
+
+    auto h = std::make_shared<Heard>(); h->block = juce::jmax (1, juce::roundToInt (rate * 0.005));
+    const size_t blocks = (size_t) ((length() + h->block - 1) / h->block); h->power.assign (blocks, 0.0f); h->peak.assign (blocks, 0.0f);
+    for (int c = 0; c < audio.getNumChannels(); ++c)
+    {
+        auto one = shelf, two = rumble; const auto* d = audio.getReadPointer (c);
+        for (size_t b = 0; b < blocks; ++b)
+        {
+            const int from = (int) b * h->block, to = juce::jmin (length(), from + h->block); double sum = 0;
+            for (int i = from; i < to; ++i) { const double y = two (one (d[i])); sum += y * y; h->peak[b] = juce::jmax (h->peak[b], std::abs (d[i])); }
+            h->power[b] += (float) (sum / h->block / audio.getNumChannels());
+        }
+    }
+    heard = h; measure();
+}
+
+// The loudest 60 ms of what is played. A sound shorter than that is as quiet as its silence makes it, as it is to an ear.
+void Sample::measure()
+{
+    loud = peak = 0;
+    if (heard == nullptr || heard->power.empty()) return;
+    constexpr int window = 12; const int n = (int) heard->power.size();
+    const int from = juce::jlimit (0, n - 1, (int) (trim.start * (float) length()) / heard->block), to = juce::jlimit (from + 1, n, (int) std::ceil (trim.end * (float) length() / (float) heard->block));
+    double sum = 0;
+    for (int i = from; i < to; ++i)
+    {
+        sum += heard->power[(size_t) i]; if (i - window >= from) sum -= heard->power[(size_t) (i - window)];
+        loud = juce::jmax (loud, (float) (sum / window)); peak = juce::jmax (peak, heard->peak[(size_t) i]);
+    }
 }
 
 void Shelf::put (int arm, Takes::Ptr t)

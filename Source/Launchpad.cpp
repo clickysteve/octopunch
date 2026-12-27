@@ -198,7 +198,7 @@ void LaunchpadHub::close()
     if (in != nullptr) { in->stop(); in.reset(); }
     heard = Model::None;
     if (model != Model::None) for (int id = 0; id < kNumIds; ++id) if (isGridPad (id)) proc.engine.release (Engine::kPadKey + id);
-    for (const auto& [id, was] : held) proc.set (id, was); held.clear();
+    for (const auto& [id, was] : held) proc.setInPassing (id, was); held.clear();
     if (model != Model::None) for (const auto& b : closeMessages (model)) raw (b);       // it gets its own lights and buttons back
     out.reset(); send = nullptr; model = Model::None; port.clear(); word.clear();
 }
@@ -246,8 +246,8 @@ void LaunchpadHub::carryOut (const PadCommand& c)
     {
         case C::toggle: proc.set (idOf (c), proc.value (idOf (c)) > 0.5f ? 0.0f : 1.0f); break;
         case C::level:  proc.set (idOf (c), c.value); break;
-        case C::hold:   if (const auto id = idOf (c); held.count (id) == 0) { held[id] = proc.value (id); proc.set (id, juce::jmax (held[id], c.value)); } break;
-        case C::letGo:  if (const auto it = held.find (idOf (c)); it != held.end()) { proc.set (it->first, it->second); held.erase (it); } break;
+        case C::hold:   if (const auto id = idOf (c); held.count (id) == 0) { held[id] = proc.value (id); proc.setInPassing (id, juce::jmax (held[id], c.value)); } break;
+        case C::letGo:  if (const auto it = held.find (idOf (c)); it != held.end()) { proc.setInPassing (it->first, it->second); held.erase (it); } break;
         case C::shuffle: proc.shuffle(); break;
         case C::another: proc.shuffle (c.arm); break;
         case C::undo:   proc.goBack(); break;

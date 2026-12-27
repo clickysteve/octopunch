@@ -29,7 +29,7 @@ Builder::Builder (Board& x) : board (x), proc (x.proc)
     button (import, "Open a kit file, from here, The Breakery, DOWNBEAT or anything else that writes them", [this] { board.browseKit(); });
     button (keep, "Keep this kit, with its samples", [this] { save (false); });
     button (share, "One file with everything in it, for The Breakery, DOWNBEAT or somebody else", [this] { save (true); });
-    button (undo, "Up to 30 steps", [this] { proc.goBack(); }); button (done, "Back to the drummer", [this] { close(); });
+    button (undo, "Back a step: knobs as well as sounds", [this] { proc.goBack(); }); button (done, "Back to the drummer", [this] { close(); });
     setVisible (false);
 }
 void Builder::lookAndFeelChanged()
