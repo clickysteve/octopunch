@@ -173,6 +173,7 @@ void Sheet::layOut()
 {
     drummer.setBounds (0, SheetScene::kTop, SheetScene::W, SheetScene::H); drummer.setVisible (true); drummer.toBack();
     put (prev, 462, 20, 30, 42); put (kit, 496, 20, 176, 42); put (next, 676, 20, 30, 42); put (save, 716, 20, 62, 42); put (folder, 786, 20, 80, 42); put (shuffle, 874, 20, 88, 42); put (undo, 970, 20, 62, 42); put (skin, 1040, 20, 60, 42);
+    put (build, 274, 72, 74, 32);
     shuffle.setToggleState (true, juce::dontSendNotification);
     for (int j = 0; j < 7; ++j) { const int x = 24 + j * 108; put (*macros[j], { x, 678, 100, 20 }, { x, 704, 92, 26 }, { x, 734, 92, 20 }); }
     put (through, 792, 703, 136, 34); put (*macros[7], { 952, 678, 144, 20 }, { 952, 704, 144, 32 }, { 952, 740, 144, 20 });

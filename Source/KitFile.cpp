@@ -1,4 +1,5 @@
 #include "KitFile.h"
+#include <set>
 
 namespace octo
 {
@@ -36,12 +37,56 @@ String KitFile::tidyName (const String& s)
     return out.trim().trimCharactersAtStart (".").substring (0, 64).trim();
 }
 
+String KitFile::roleName (const String& role)
+{
+    static const std::map<String, const char*> names { { "snare-ghost", "GHOST SNARE" }, { "tom-high", "HIGH TOM" }, { "tom-mid", "MID TOM" }, { "tom-low", "LOW TOM" },
+        { "hat-closed", "CLOSED HAT" }, { "hat-pedal", "PEDAL HAT" }, { "hat-open", "OPEN HAT" }, { "perc", "PERCUSSION" } };
+    if (const auto it = names.find (role); it != names.end()) return it->second;
+    return role.fromLastOccurrenceOf (":", false, false).replaceCharacters ("-_.", "   ").toUpperCase();
+}
+String Spare::name() const { const auto l = clean (instrument["label"], 40); return l.isNotEmpty() ? l : KitFile::roleName (clean (instrument["role"], 64)); }
+
+static juce::DynamicObject& in (const var& v) { return *v.getDynamicObject(); }
+static var copyOf (const var& v) { return v.isObject() ? v.clone() : object ({}); }
+static var refIn (const var& instrument, const String& sha)
+{
+    if (const auto* l = instrument["samples"].getArray()) for (const auto& r : *l) if (r["sample"].toString() == sha) return r;
+    return {};
+}
+static int pickFor (const String& how) { return how == "velocity" ? 2 : how == "random" || how == "weighted" || how == "auto" || how.isEmpty() ? 1 : 0; }
+// Ours to say, so it is taken out of anything that came from a file before it is put back.
+static var withoutOurs (const var& v)
+{
+    auto o = copyOf (v);
+    if (o["ext"].isObject()) { in (o["ext"]).removeProperty (kApp); if (in (o["ext"]).getProperties().isEmpty()) in (o).removeProperty ("ext"); }
+    return o;
+}
+static void addOurs (const var& to, const var& ours) { if (! to["ext"].isObject()) in (to).setProperty ("ext", object ({})); in (to["ext"]).setProperty (kApp, ours); }
+
 bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, String& why)
 {
     juce::Array<var> instruments, list;
     juce::ZipFile::Builder zip;
     std::vector<std::pair<String, Sample::Ptr>> files;
-    juce::StringArray seen; juce::int64 total = 0;
+    std::set<String> seen; juce::int64 total = 0;
+
+    // One sample of one instrument. `was` is what the file it came from said about it.
+    const auto reference = [&] (const Sample::Ptr& s, const var& was, const String& role)
+    {
+        auto ref = withoutOurs (was);
+        in (ref).setProperty ("sample", s->sha); in (ref).setProperty ("name", s->name);
+        const bool fits = total + (juce::int64) s->bytes.getSize() <= kMostInProject;
+        // Where it was on this disk is nobody else's business: only a project says.
+        if (forProject && s->path.isNotEmpty()) addOurs (ref, object ({ { "path", s->path } }));
+        if (seen.count (s->sha) > 0 || s->missing() || (forProject && ! fits)) return ref;
+        seen.insert (s->sha); total += (juce::int64) s->bytes.getSize();
+        const auto ext = s->extension();
+        const auto file = "samples/" + String ((int) seen.size()).paddedLeft ('0', 2) + "-" + tidyName (role).replaceCharacter (' ', '-') + "." + ext;
+        files.emplace_back (file, s);
+        list.add (object ({ { "id", s->sha }, { "file", file }, { "name", s->name }, { "type", "audio/" + (ext == "aif" ? String ("aiff") : ext) }, { "size", (juce::int64) s->bytes.getSize() },
+                            { "format", ext }, { "duration", s->seconds() }, { "sampleRate", s->rate }, { "channels", s->audio.getNumChannels() } }));
+        return ref;
+    };
 
     for (int i = 0; i < kArms; ++i)
     {
@@ -49,37 +94,45 @@ bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, St
         juce::Array<var> samples;
         const int count = slot.takes != nullptr ? slot.takes->list.size() : 0;
         const int pick = slot.values.count ("pick") ? (int) slot.values.at ("pick") : 0, choke = slot.values.count ("choke") ? (int) slot.values.at ("choke") : 0;
+        // The arm is still playing what the file gave it while it has any of those sounds. After that it is only a kick, or whatever the arm is.
+        var from; if (kit.baggage != nullptr) for (int t = 0; t < count && ! from.isObject(); ++t) if (const auto& f = kit.baggage->from[(size_t) i]; refIn (f, slot.takes->list[t]->sha).isObject()) from = f;
+        const auto role = from.isObject() && from["role"].toString().isNotEmpty() ? from["role"].toString() : String (arm.role);
         for (int t = 0; t < count; ++t)
         {
             const Sample::Ptr s = slot.takes->list[t];
             if (s->missing() && ! forProject) { why = s->name + " is missing, so this kit can't be saved whole."; return false; }
-            var ref = object ({ { "sample", s->sha }, { "name", s->name } });
-            if (pick == 2) ref.getDynamicObject()->setProperty ("velocity", juce::Array<var> { (int) std::ceil (127.0 * t / count), t + 1 == count ? 127 : (int) std::ceil (127.0 * (t + 1) / count) - 1 });
-            const bool fits = total + (juce::int64) s->bytes.getSize() <= kMostInProject;
-            // Where it was on this disk is nobody else's business: only a project says.
-            if (forProject && s->path.isNotEmpty()) ref.getDynamicObject()->setProperty ("ext", object ({ { kApp, object ({ { "path", s->path } }) } }));
+            auto ref = reference (s, refIn (from, s->sha), role);
+            if (pick == 2) in (ref).setProperty ("velocity", juce::Array<var> { (int) std::ceil (127.0 * t / count), t + 1 == count ? 127 : (int) std::ceil (127.0 * (t + 1) / count) - 1 });
             samples.add (ref);
-            if (seen.contains (s->sha) || s->missing() || (forProject && ! fits)) continue;
-            seen.add (s->sha); total += (juce::int64) s->bytes.getSize();
-            const auto ext = s->extension();
-            const auto file = "samples/" + String (seen.size()).paddedLeft ('0', 2) + "-" + arm.role + "." + ext;
-            files.emplace_back (file, s);
-            list.add (object ({ { "id", s->sha }, { "file", file }, { "name", s->name }, { "type", "audio/" + (ext == "aif" ? String ("aiff") : ext) }, { "size", (juce::int64) s->bytes.getSize() },
-                                { "format", ext }, { "duration", s->seconds() }, { "sampleRate", s->rate }, { "channels", s->audio.getNumChannels() } }));
         }
-        auto ins = object ({ { "role", arm.role }, { "label", arm.name }, { "samples", samples },
-                             { "selection", count < 2 ? "fixed" : pick == 1 ? "random" : pick == 2 ? "velocity" : "roundrobin" },
-                             { "ext", object ({ { kApp, object ({ { "arm", i }, { "values", toVar (slot.values) } }) } }) } });
-        if (choke > 0) ins.getDynamicObject()->setProperty ("choke", object ({ { "group", String (choke) } }));
+        auto ins = withoutOurs (from); auto& o = in (ins);
+        o.setProperty ("role", role); if (from["label"].toString().isEmpty()) o.setProperty ("label", arm.name);
+        o.setProperty ("samples", samples);
+        // Others have more ways of choosing than an arm does: leave theirs, unless it was changed here.
+        const auto how = from["selection"].toString();
+        if (! from.isObject() || pickFor (how) != pick || (how == "fixed" && count > 1)) o.setProperty ("selection", count < 2 ? "fixed" : pick == 1 ? "random" : pick == 2 ? "velocity" : "roundrobin");
+        addOurs (ins, object ({ { "arm", i }, { "values", toVar (slot.values) } }));
+        if (choke > 0) { auto c = copyOf (from["choke"]); in (c).setProperty ("group", String (choke)); o.setProperty ("choke", c); } else o.removeProperty ("choke");
         instruments.add (ins);
     }
+    if (kit.baggage != nullptr)
+        for (const auto& spare : kit.baggage->spares)
+        {
+            if (spare.takes == nullptr || spare.takes->list.isEmpty()) continue;
+            auto ins = withoutOurs (spare.instrument); auto role = ins["role"].toString(); if (role.isEmpty()) in (ins).setProperty ("role", role = "unassigned");
+            juce::Array<var> samples; for (const Sample::Ptr s : spare.takes->list) if (! s->missing()) samples.add (reference (s, refIn (spare.instrument, s->sha), role));
+            if (samples.isEmpty()) continue;
+            in (ins).setProperty ("samples", samples); addOurs (ins, object ({ { "spare", true } }));
+            instruments.add (ins);
+        }
 
     auto mine = object ({ { "version", 1 }, { "values", toVar (kit.values) } });
-    if (forProject) mine.getDynamicObject()->setProperty ("project", kit.project);
+    if (forProject) in (mine).setProperty ("project", kit.project);
     const auto name = tidyName (kit.name);
-    const auto manifest = object ({ { "format", "slopfactory-kit" }, { "version", 1 }, { "generator", object ({ { "app", kApp } }) },
-                                    { "kit", object ({ { "name", name.isEmpty() ? String ("Untitled") : name }, { "instruments", instruments }, { "ext", object ({ { kApp, mine } }) } }) },
-                                    { "samples", list } });
+    auto body = object ({ { "name", name.isEmpty() ? String ("Untitled") : name } });
+    if (kit.baggage != nullptr) { if (kit.baggage->description.isNotEmpty()) in (body).setProperty ("description", kit.baggage->description); if (kit.baggage->ext.isObject()) in (body).setProperty ("ext", kit.baggage->ext.clone()); }
+    in (body).setProperty ("instruments", instruments); addOurs (body, mine);
+    const auto manifest = object ({ { "format", "slopfactory-kit" }, { "version", 1 }, { "generator", object ({ { "app", kApp } }) }, { "kit", body }, { "samples", list } });
     const juce::Time when (2026, 0, 1, 0, 0);       // always the same, so the same kit is always the same bytes
     const auto json = juce::JSON::toString (manifest, juce::JSON::FormatOptions().withSpacing (juce::JSON::Spacing::singleLine).withMaxDecimalPlaces (9));
     zip.addEntry (new juce::MemoryInputStream (json.toRawUTF8(), json.getNumBytesAsUTF8(), true), 0, "manifest.json", when);
@@ -91,18 +144,43 @@ bool KitFile::write (const Kit& kit, bool forProject, juce::MemoryBlock& out, St
     return true;
 }
 
-// slopfactory-core's mapKit(): same role first, then the next best thing. Nobody plays two instruments.
-static std::array<int, kArms> whoPlaysWhat (const juce::Array<var>& instruments)
+// The Breakery's first release had a format of its own. This is the same kit, said the way everybody says it now (as its own legacyKit() does).
+static var fromBreakery (const var& bundle, const var& doc)
 {
-    std::array<int, kArms> out; out.fill (-1);
-    std::vector<bool> used ((size_t) instruments.size(), false);
+    static const std::map<String, const char*> roles { { "kick", "kick" }, { "snare", "snare" }, { "ghost", "snare-ghost" }, { "clap", "clap" }, { "htom", "tom-high" }, { "mtom", "tom-mid" }, { "ltom", "tom-low" },
+        { "hat", "hat-closed" }, { "open", "hat-open" }, { "ride", "ride" }, { "crash", "crash" }, { "perc", "perc" }, { "fx", "fx" }, { "unsorted", "unassigned" } };
+    const auto* items = doc["items"].getArray();
+    if (doc["format"].toString() != "breakery-kit" || (int) doc["version"] != 1 || items == nullptr || items->size() > 2000) return {};
+    juce::StringArray order; std::map<String, juce::Array<var>> by;
+    for (const auto& item : *items)
+    {
+        const auto cat = item["cat"].toString(); if (roles.count (cat) == 0) return {};
+        const auto s = doc["settings"][juce::Identifier (cat)]; const auto id = item["id"].toString();
+        auto ref = object ({ { "sample", item["audio"] }, { "name", item["name"] } });
+        if (s["mode"].toString() == "fixed" && s["fixed"].toString() == id) in (ref).setProperty ("primary", true);
+        if (const auto* w = s["weights"].getDynamicObject()) for (const auto& p : w->getProperties()) if (p.name.toString() == id) in (ref).setProperty ("weight", p.value);
+        if (id != item["audio"].toString()) in (ref).setProperty ("ext", object ({ { "the-breakery", object ({ { "item", id } }) } }));
+        order.addIfNotAlreadyThere (cat); by[cat].add (ref);
+    }
+    juce::Array<var> instruments;
+    for (const auto& cat : order)
+    {
+        auto ins = object ({ { "role", roles.at (cat) }, { "samples", by[cat] } });
+        if (const auto mode = doc["settings"][juce::Identifier (cat)]["mode"].toString(); mode.isNotEmpty() && mode != "auto") in (ins).setProperty ("selection", mode);
+        instruments.add (ins);
+    }
+    return object ({ { "format", "slopfactory-kit" }, { "version", 1 }, { "kit", object ({ { "name", doc["name"] }, { "instruments", instruments } }) }, { "samples", bundle["samples"] } });
+}
+
+// slopfactory-core's mapKit(): same role first, then the next best thing. Nobody plays two instruments.
+static void whoPlaysWhat (const juce::Array<var>& instruments, std::array<int, kArms>& out, std::vector<bool>& used)
+{
     const auto usable = [&] (int j) { const auto* s = instruments[j]["samples"].getArray(); return ! used[(size_t) j] && s != nullptr && ! s->isEmpty(); };
     const auto give = [&] (size_t arm, const String& role) { for (int j = 0; j < instruments.size() && out[arm] < 0; ++j) if (usable (j) && instruments[j]["role"].toString() == role) { out[arm] = j; used[(size_t) j] = true; } };
     for (size_t i = 0; i < kArms; ++i) give (i, arms()[i].role);
     for (size_t i = 0; i < kArms; ++i) for (const auto& role : juce::StringArray::fromTokens (arms()[i].accepts, " ", "")) give (i, role);
     // Anything left over goes to whoever is still sitting idle: better the wrong drum than no drum.
     for (size_t i = 0; i < kArms; ++i) for (int j = 0; j < instruments.size() && out[i] < 0; ++j) if (usable (j)) { out[i] = j; used[(size_t) j] = true; }
-    return out;
 }
 
 std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProject, String& why)
@@ -129,7 +207,12 @@ std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProje
 
     juce::MemoryBlock text;
     if (! unpack ("manifest.json", 4 << 20, text)) { why = "That zip isn't a kit."; return nullptr; }
-    const var manifest = juce::JSON::parse (text.toString());
+    var manifest = juce::JSON::parse (text.toString());
+    if (manifest["format"].toString() == "slopfactory-bundle" && manifest["app"].toString() == "the-breakery-kit")
+    {
+        juce::MemoryBlock doc; if (unpack (manifest["project"].toString(), 4 << 20, doc)) manifest = fromBreakery (manifest, juce::JSON::parse (doc.toString()));
+        if (! manifest.isObject()) { why = "That kit is damaged."; return nullptr; }
+    }
     if (manifest["format"].toString() != "slopfactory-kit") { why = "That zip isn't a kit."; return nullptr; }
     if ((int) manifest["version"] > 1) { why = "That kit was made by a newer version. Update Octo Punch to open it."; return nullptr; }
     const var body = manifest["kit"];
@@ -148,53 +231,86 @@ std::unique_ptr<Kit> KitFile::read (const void* data, size_t size, bool forProje
     kit->values = toValues (mine["values"]);
     if (forProject) kit->project = mine["project"];
 
+    auto bags = std::make_shared<Baggage>();
+    bags->description = clean (body["description"], 2000);
+    if (const auto e = withoutOurs (body)["ext"]; e.isObject()) bags->ext = e;
+
     std::array<int, kArms> plays; plays.fill (-1);
+    std::vector<bool> used ((size_t) instruments->size(), false);
+    const auto filled = [&] (int j) { const auto* l = (*instruments)[j]["samples"].getArray(); return l != nullptr && ! l->isEmpty(); };
     if (kit->ours)
         for (int j = 0; j < instruments->size(); ++j)
-        { if (const var a = (*instruments)[j]["ext"][kApp]["arm"]; a.isInt() || a.isInt64() || a.isDouble()) if (juce::isPositiveAndBelow ((int) a, kArms)) plays[(size_t) (int) a] = j; }
-    else plays = whoPlaysWhat (*instruments);
+        {
+            const var note = (*instruments)[j]["ext"][kApp], a = note["arm"];
+            if ((a.isInt() || a.isInt64() || a.isDouble()) && juce::isPositiveAndBelow ((int) a, kArms) && plays[(size_t) (int) a] < 0) { plays[(size_t) (int) a] = j; used[(size_t) j] = true; }
+            else if ((bool) note["spare"]) used[(size_t) j] = true;      // put to one side on purpose
+        }
+    // Everything, if it's somebody else's kit; if it's ours, only what somebody has added to it since.
+    auto idle = plays; for (auto& p : idle) if (p >= 0 && ! filled (p)) p = -1;
+    whoPlaysWhat (*instruments, idle, used);
+    for (size_t i = 0; i < kArms; ++i) if (idle[i] >= 0) plays[i] = idle[i];
+
+    // Other people's choke groups can be called anything. Here there are four.
+    juce::StringArray groups; for (const auto& ins : *instruments) if (const auto g = ins["choke"]["group"].toString(); g.isNotEmpty()) groups.addIfNotAlreadyThere (g);
+
+    const auto fetch = [&] (const var& ref, String& trouble) -> Sample::Ptr
+    {
+        const auto id = ref["sample"].toString(); auto& s = loaded[id];
+        if (s != nullptr) return s;
+        const auto name = clean (ref["name"], 255);
+        const auto path = forProject ? ref["ext"][kApp]["path"].toString() : String();
+        String ignored;
+        if (const auto w = where.find (id); w != where.end())
+        {
+            juce::MemoryBlock b;
+            if (unpack (w->second.first, Sample::kMostBytes, b) && juce::SHA256 (b.getData(), b.getSize()).toHexString() == id)
+                s = Sample::fromBytes (std::move (b), name.isNotEmpty() ? name : w->second.second, path, ignored);
+        }
+        if (s == nullptr && forProject && juce::File::isAbsolutePath (path))
+            if (const auto there = Sample::fromFile (juce::File (path), ignored); there != nullptr && there->sha == id) s = there;
+        if (s == nullptr)
+        {
+            if (! forProject) { trouble = "Part of that kit is missing or damaged: " + (name.isNotEmpty() ? name : String ("a sound")) + "."; return nullptr; }
+            s = new Sample; s->name = name; s->sha = id; s->path = path;       // remembered, in case it comes back
+        }
+        return s;
+    };
+    const auto spare = [&] (const var& ins, const juce::Array<var>& refs)
+    {
+        Spare x; x.instrument = withoutOurs (ins); x.takes = new Takes;
+        for (const auto& ref : refs) { String trouble; const auto s = fetch (ref, trouble); if (s == nullptr) { why = trouble; return false; } if (! s->missing()) x.takes->list.add (s); }
+        if (! x.takes->list.isEmpty()) bags->spares.push_back (std::move (x));
+        return true;
+    };
 
     for (size_t i = 0; i < kArms; ++i)
     {
         if (plays[i] < 0) continue;
-        const var ins = (*instruments)[plays[i]];
+        const var ins = (*instruments)[plays[i]]; const var note = ins["ext"][kApp];
         auto& slot = kit->slots[i];
-        if (kit->ours) slot.values = toValues (ins["ext"][kApp]["values"]);
-        else
+        const auto how = ins["selection"].toString();
+        if (kit->ours && note["values"].isObject()) slot.values = toValues (note["values"]);
+        else { slot.values["pick"] = pickFor (how); if (const int g = groups.indexOf (ins["choke"]["group"].toString()); g >= 0 && g < 4) slot.values["choke"] = g + 1; else if (! groups.isEmpty()) slot.values["choke"] = 0; }
+        if (! filled (plays[i])) continue;
+        bags->from[i] = withoutOurs (ins);
+        juce::Array<var> refs = *ins["samples"].getArray(), over;
+        if (! note.isObject())
         {
-            const auto how = ins["selection"].toString();
-            slot.values["pick"] = how == "velocity" ? 2 : how == "random" || how == "weighted" || how == "auto" ? 1 : 0;
+            // Softest first, if they are layers; and the main one first in any case.
+            if (how == "velocity" && std::all_of (refs.begin(), refs.end(), [] (const var& r) { return r["velocity"].isArray(); }))
+                std::stable_sort (refs.begin(), refs.end(), [] (const var& a, const var& b) { return (int) a["velocity"][0] < (int) b["velocity"][0]; });
+            else for (int k = 1; k < refs.size(); ++k) if ((bool) refs[k]["primary"]) { refs.move (k, 0); break; }
+            if (how == "fixed") { over = refs; over.remove (0); refs.resize (1); }      // it only ever plays the one: the others are there to choose from
         }
-        const auto* refs = ins["samples"].getArray();
-        if (refs == nullptr || refs->isEmpty()) continue;
+        while (refs.size() > kMaxTakes) { over.insert (0, refs.getLast()); refs.removeLast(); }
         Takes::Ptr takes = new Takes;
-        for (const auto& ref : *refs)
-        {
-            if (takes->list.size() >= kMaxTakes) break;
-            const auto id = ref["sample"].toString(); auto& s = loaded[id];
-            const auto name = clean (ref["name"], 255);
-            if (s == nullptr)
-            {
-                const auto path = forProject ? ref["ext"][kApp]["path"].toString() : String();
-                String trouble;
-                if (const auto w = where.find (id); w != where.end())
-                {
-                    juce::MemoryBlock b;
-                    if (unpack (w->second.first, Sample::kMostBytes, b) && juce::SHA256 (b.getData(), b.getSize()).toHexString() == id)
-                        s = Sample::fromBytes (std::move (b), name.isNotEmpty() ? name : w->second.second, path, trouble);
-                }
-                if (s == nullptr && forProject && juce::File::isAbsolutePath (path))
-                    if (const auto there = Sample::fromFile (juce::File (path), trouble); there != nullptr && there->sha == id) s = there;
-                if (s == nullptr)
-                {
-                    if (! forProject) { why = "Part of that kit is missing or damaged: " + (name.isNotEmpty() ? name : String ("a sound")) + "."; return nullptr; }
-                    s = new Sample; s->name = name; s->sha = id; s->path = path;       // remembered, in case it comes back
-                }
-            }
-            takes->list.add (s);
-        }
+        for (const auto& ref : refs) { String trouble; const auto s = fetch (ref, trouble); if (s == nullptr) { why = trouble; return nullptr; } takes->list.add (s); }
         slot.takes = takes;
+        if (! over.isEmpty() && ! spare (ins, over)) return nullptr;
     }
+    for (int j = 0; j < instruments->size(); ++j)
+        if (std::find (plays.begin(), plays.end(), j) == plays.end() && filled (j) && ! spare ((*instruments)[j], *(*instruments)[j]["samples"].getArray())) return nullptr;
+    kit->baggage = bags;
     return kit;
 }
 } // namespace octo

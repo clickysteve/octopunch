@@ -30,6 +30,9 @@ static Kind read (const juce::String& text)
     return kOther;
 }
 
+const char* kindName (Kind k) { static constexpr const char* n[] { "Kick", "Snare", "Hat", "Open hat", "Tom", "FX", "Clap", "Loop", "" }; return n[(size_t) juce::jlimit (0, (int) kOther, (int) k)]; }
+Kind kindNamed (const juce::String& s) { return read (s.contains (".") ? s.upToLastOccurrenceOf (".", false, false) : s); }
+
 Kind kindOf (const juce::File& f, const juce::File& root)
 {
     auto k = read (f.getFileNameWithoutExtension());
@@ -91,6 +94,14 @@ void Crate::run()
     { const juce::ScopedLock sl (lock); piles = std::move (found); }
     busy = false;
     triggerAsyncUpdate();
+}
+
+juce::Array<std::pair<juce::File, Kind>> Crate::everything() const
+{
+    juce::Array<std::pair<juce::File, Kind>> out;
+    { const juce::ScopedLock sl (lock); for (int k = 0; k < kKinds; ++k) for (const auto& f : piles[(size_t) k]) out.add ({ f, (Kind) k }); }
+    std::sort (out.begin(), out.end(), [] (const auto& a, const auto& b) { return a.first.getFileName().compareNatural (b.first.getFileName()) < 0; });
+    return out;
 }
 
 juce::File Crate::pick (int arm, juce::Random& r) const

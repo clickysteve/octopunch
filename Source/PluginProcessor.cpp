@@ -15,6 +15,7 @@ static juce::File library()
 juce::File& Places::kits()  { static juce::File f = library().getChildFile ("Audio/Presets/AMFAS/Octo Punch"); return f; }
 juce::File& Places::crate() { static juce::File f = library().getChildFile ("Application Support/AMFAS/Octo Punch/crate.txt"); return f; }
 juce::File& Places::skin()  { static juce::File f = library().getChildFile ("Application Support/AMFAS/Octo Punch/skin.txt"); return f; }
+juce::File& Places::launchpad() { static juce::File f = library().getChildFile ("Application Support/AMFAS/Octo Punch/launchpad.txt"); return f; }
 juce::File& Places::gridTheory()    // the same words as userProfileFolder() in Grid Theory
 {
     static juce::File f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("AMFAS/Grid Theory/Instruments");
@@ -142,9 +143,10 @@ OctoPunchProcessor::OctoPunchProcessor() : AudioProcessor (outputs()), apvts (*t
         else say (n > 0 ? String (n) + " sounds in " + crate.folder().getFileName() + "." : "No sounds in " + crate.folder().getFileName() + ".");
     };
     apply (factoryKit (0), false);
+    launchpad = std::make_unique<LaunchpadHub> (*this);
     startTimer (500);
 }
-OctoPunchProcessor::~OctoPunchProcessor() { stopTimer(); crate.onChange = nullptr; pool.removeAllJobs (true, 20000); }
+OctoPunchProcessor::~OctoPunchProcessor() { launchpad.reset(); stopTimer(); crate.onChange = nullptr; pool.removeAllJobs (true, 20000); }
 
 bool OctoPunchProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
@@ -239,22 +241,23 @@ void OctoPunchProcessor::setTakes (int arm, Takes::Ptr t, bool wholeThing)
     soundsChanged++;
 }
 
-void OctoPunchProcessor::load (int arm, const juce::Array<juce::File>& files, bool alongside)
+void OctoPunchProcessor::load (int arm, const juce::Array<juce::File>& files, bool alongside, int at)
 {
     if (files.isEmpty()) return;
     remember();
     const int ticket = ++asked[(size_t) arm];
-    work ([this, arm, files, alongside, ticket]() -> std::function<void()>
+    work ([this, arm, files, alongside, at, ticket]() -> std::function<void()>
     {
         juce::ReferenceCountedArray<Sample> got; String why;
         for (const auto& f : files) if (got.size() < kMaxTakes) if (auto s = Sample::fromFile (f, why)) got.add (s);
-        return [this, arm, got, why, alongside, ticket]
+        return [this, arm, got, why, alongside, at, ticket]
         {
             if (why.isNotEmpty()) say (why);
             if (got.isEmpty() || (! alongside && asked[(size_t) arm] != ticket)) return;
             Takes::Ptr t = new Takes; int extra = 0;
             if (alongside) if (const auto old = takes (arm)) t->list = old->list;
-            for (auto* s : got) if (t->list.size() < kMaxTakes) t->list.add (s); else ++extra;
+            int where = at < 0 ? t->list.size() : juce::jmin (at, t->list.size());
+            for (auto* s : got) if (t->list.size() < kMaxTakes) t->list.insert (where++, s); else ++extra;
             const bool first = ! alongside || t->list.size() == got.size();
             setTakes (arm, t, first);
             if (extra > 0) say ("Eight variations is all an arm can hold.");
@@ -265,7 +268,7 @@ void OctoPunchProcessor::load (int arm, const juce::Array<juce::File>& files, bo
 
 void OctoPunchProcessor::loadHeap (const juce::Array<juce::File>& dropped)
 {
-    for (const auto& f : dropped) if (f.getFileName().endsWithIgnoreCase (".zip")) { loadKitFile (f); return; }
+    for (const auto& f : dropped) if (KitFile::looksLikeOne (f)) { loadKitFile (f); return; }
     if (dropped.size() == 1 && dropped[0].isDirectory()) { openCrate (dropped[0]); shuffleWhenReady = true; return; }
     juce::Array<juce::File> files;
     for (const auto& f : dropped) if (! f.isDirectory() && Sample::looksReadable (f)) files.add (f);
@@ -300,7 +303,7 @@ void OctoPunchProcessor::removeTake (int arm, int take)
 // ---------- kits ----------
 Kit OctoPunchProcessor::collect() const
 {
-    Kit k; k.name = kitName(); k.ours = true;
+    Kit k; k.name = kitName(); k.ours = true; k.baggage = baggage();
     for (int i = 0; i < kArms; ++i)
     {
         auto& s = k.slots[(size_t) i];
@@ -320,9 +323,10 @@ void OctoPunchProcessor::apply (const Kit& k, bool respectLocks)
         const auto it = v.find (id);
         set (param, it != v.end() ? (float) it->second : p->convertFrom0to1 (p->getDefaultValue()));
     };
+    auto bags = std::make_shared<Baggage> (k.baggage != nullptr ? *k.baggage : Baggage()); const auto old = baggage();
     for (int i = 0; i < kArms; ++i)
     {
-        if (respectLocks && value (i, "lock") > 0.5f) continue;
+        if (respectLocks && value (i, "lock") > 0.5f) { bags->from[(size_t) i] = old->from[(size_t) i]; continue; }
         ++asked[(size_t) i];
         const auto& s = k.slots[(size_t) i];
         setTakes (i, s.takes, false);
@@ -330,7 +334,7 @@ void OctoPunchProcessor::apply (const Kit& k, bool respectLocks)
     }
     if (k.ours) { for (const auto* id : macroIds()) if (String (id) != "level") plain (k.values, id, id); for (const auto& id : mixIds()) plain (k.values, id, id); }
     { const juce::ScopedLock sl (words); kitName_ = k.name; }
-    soundsChanged++;
+    setBaggage (bags);
 }
 
 juce::StringArray OctoPunchProcessor::savedKits() const
@@ -343,15 +347,32 @@ juce::StringArray OctoPunchProcessor::savedKits() const
 void OctoPunchProcessor::loadFactory (int index) { remember(); apply (factoryKit (index), true); }
 void OctoPunchProcessor::emptyKit() { remember(); Kit k; k.name = "Empty"; k.ours = true; apply (k, true); }
 
+void OctoPunchProcessor::turnKit (int by)
+{
+    const auto& f = factoryKitNames(); auto all = f; all.addArray (savedKits());
+    int i = all.indexOf (kitName()); i = i < 0 ? (by > 0 ? 0 : all.size() - 1) : (i + by + all.size()) % all.size();
+    if (i < f.size()) loadFactory (i); else loadKitFile (kitFile (all[i]));
+}
+
 void OctoPunchProcessor::loadKitFile (const juce::File& f)
 {
-    work ([this, f]() -> std::function<void()>
+    lookInside (f, [this] (std::shared_ptr<Kit> k, const String& why)
+    {
+        if (k == nullptr) { say (why); return; }
+        remember(); apply (*k, true);
+        int left = 0; for (const auto& s : k->baggage->spares) left += s.takes->list.size();
+        say ("Playing " + k->name + "." + (left > 0 ? " " + String (left) + (left == 1 ? " spare sound is" : " spare sounds are") + " in BUILD." : String()));
+    });
+}
+void OctoPunchProcessor::lookInside (const juce::File& f, Opened then)
+{
+    work ([f, then]() -> std::function<void()>
     {
         String why; juce::MemoryBlock b; std::shared_ptr<Kit> k;
         if (f.getSize() > (juce::int64) 512 << 20 || ! f.loadFileAsData (b)) why = "Couldn't read " + f.getFileName() + ".";
         else k = KitFile::read (b.getData(), b.getSize(), false, why);
         if (k != nullptr && k->name.isEmpty()) k->name = f.getFileName().upToFirstOccurrenceOf (".", false, false);
-        return [this, k, why] { if (k == nullptr) { say (why); return; } remember(); apply (*k, true); say ("Playing " + k->name + "."); };
+        return [k, why, then] { then (k, why); };
     });
 }
 
@@ -369,11 +390,11 @@ bool OctoPunchProcessor::saveKit (const juce::File& f, const String& name)
 
 void OctoPunchProcessor::remember()
 {
-    Moment m; m.name = kitName();
+    Moment m; m.name = kitName(); m.baggage = baggage();
     for (int i = 0; i < kArms; ++i) { m.takes[(size_t) i] = takes (i); for (const auto& id : kitIds()) { const auto full = armId (i, id); m.values[full] = value (full); } }
     for (const auto* id : macroIds()) m.values[id] = value (String (id));
     for (const auto& id : mixIds()) m.values[id] = value (id);
-    if (! moments.empty() && moments.back().takes == m.takes && moments.back().values == m.values) return;
+    if (! moments.empty() && moments.back().takes == m.takes && moments.back().values == m.values && moments.back().baggage == m.baggage) return;
     moments.push_back (std::move (m));
     if (moments.size() > 30) moments.erase (moments.begin());
 }
@@ -385,8 +406,78 @@ bool OctoPunchProcessor::goBack()
     for (int i = 0; i < kArms; ++i) setTakes (i, m.takes[(size_t) i], false);
     for (const auto& [id, v] : m.values) set (id, v);
     { const juce::ScopedLock sl (words); kitName_ = m.name; }
-    soundsChanged++;
+    setBaggage (m.baggage);
     return true;
+}
+
+// ---------- building one ----------
+void OctoPunchProcessor::setBaggage (std::shared_ptr<const Baggage> b) { { const juce::ScopedLock sl (words); std::swap (baggage_, b); } soundsChanged++; }
+void OctoPunchProcessor::describe (const String& s) { if (s == baggage()->description) return; auto b = std::make_shared<Baggage> (*baggage()); b->description = s; setBaggage (b); }
+
+int OctoPunchProcessor::place (int arm, const Sounds& sounds, int at)
+{
+    const auto old = takes (arm); Takes::Ptr t = new Takes; if (old != nullptr) t->list = old->list;
+    int put = 0, where = at < 0 ? t->list.size() : juce::jmin (at, t->list.size());
+    for (auto* s : sounds) if (t->list.size() < kMaxTakes) { t->list.insert (where++, s); ++put; }
+    if (put < sounds.size()) say ("Eight variations is all an arm can hold.");
+    if (put == 0) return 0;
+    remember(); ++asked[(size_t) arm]; setTakes (arm, t, old == nullptr);
+    return put;
+}
+void OctoPunchProcessor::moveTake (int from, int take, int to, int at)
+{
+    if (! juce::isPositiveAndBelow (from, kArms) || ! juce::isPositiveAndBelow (to, kArms)) return;
+    const auto a = takes (from), b = takes (to);
+    if (a == nullptr || ! juce::isPositiveAndBelow (take, a->list.size())) return;
+    if (from != to && b != nullptr && b->list.size() >= kMaxTakes) { say ("Eight variations is all an arm can hold."); return; }
+    const Sample::Ptr s = a->list[take];
+    Takes::Ptr left = new Takes; left->list = a->list; left->list.remove (take);
+    Takes::Ptr got = from == to ? left : Takes::Ptr (new Takes); if (from != to && b != nullptr) got->list = b->list;
+    if (from == to && at > take) --at;
+    if (from == to && (at == take || (at < 0 && take == a->list.size() - 1))) return;
+    remember(); ++asked[(size_t) from]; ++asked[(size_t) to];
+    got->list.insert (at < 0 ? got->list.size() : juce::jmin (at, got->list.size()), s);
+    if (from != to) setTakes (from, left, left->list.isEmpty());
+    setTakes (to, got, from != to && b == nullptr);
+}
+void OctoPunchProcessor::setAside (int arm, int take)
+{
+    if (! juce::isPositiveAndBelow (arm, kArms)) return;
+    const auto old = takes (arm); if (old == nullptr || ! juce::isPositiveAndBelow (take, old->list.size())) return;
+    remember(); ++asked[(size_t) arm];
+    auto b = std::make_shared<Baggage> (*baggage()); const Sample::Ptr s = old->list[take]; const String role (arms()[(size_t) arm].role);
+    // With the others that were put aside from here, if there are any.
+    Spare* home = nullptr; for (auto& x : b->spares) if (x.instrument["role"].toString() == role && x.instrument["samples"].isVoid()) home = &x;
+    if (home == nullptr) { auto* o = new juce::DynamicObject; b->spares.push_back ({ juce::var (o), new Takes }); o->setProperty ("role", role); home = &b->spares.back(); }
+    Takes::Ptr more = new Takes; more->list = home->takes->list; more->list.addIfNotAlreadyThere (s); home->takes = more;
+    Takes::Ptr left = new Takes; left->list = old->list; left->list.remove (take);
+    setTakes (arm, left, left->list.isEmpty()); setBaggage (b);
+}
+static std::shared_ptr<Baggage> without (const Baggage& was, int spare, int sound)
+{
+    auto b = std::make_shared<Baggage> (was); auto& x = b->spares[(size_t) spare];
+    Takes::Ptr left = new Takes; left->list = x.takes->list; left->list.remove (sound); x.takes = left;
+    if (left->list.isEmpty()) b->spares.erase (b->spares.begin() + spare);
+    return b;
+}
+static bool isThere (const Baggage& b, int spare, int sound) { return juce::isPositiveAndBelow (spare, (int) b.spares.size()) && juce::isPositiveAndBelow (sound, b.spares[(size_t) spare].takes->list.size()); }
+void OctoPunchProcessor::takeBack (int spare, int sound, int arm, int at)
+{
+    const auto was = baggage(); if (! isThere (*was, spare, sound)) return;
+    Sounds one; one.add (was->spares[(size_t) spare].takes->list[sound]);
+    if (place (arm, one, at) > 0) setBaggage (without (*was, spare, sound));
+}
+void OctoPunchProcessor::dropSpare (int spare, int sound) { const auto was = baggage(); if (isThere (*was, spare, sound)) { remember(); setBaggage (without (*was, spare, sound)); } }
+
+void OctoPunchProcessor::audition (Sample::Ptr s) { ++listening; engine.audition.play (s); }
+void OctoPunchProcessor::auditionFile (const juce::File& f)
+{
+    const int ticket = ++listening;
+    work ([this, f, ticket]() -> std::function<void()>
+    {
+        String why; auto s = Sample::fromFile (f, why);
+        return [this, s, why, ticket] { if (ticket != listening) return; if (s != nullptr) engine.audition.play (s); else say (why); };
+    });
 }
 
 // ---------- the crate ----------
@@ -434,7 +525,7 @@ void OctoPunchProcessor::shuffle (int only)
                     set (i, "start", (float) slice * 6.25f); set (i, "end", (float) (slice + 1) * 6.25f);
                 }
             }
-            if (only < 0) { const juce::ScopedLock sl (words); kitName_ = "Lucky dip"; }
+            if (only < 0) { { const juce::ScopedLock sl (words); kitName_ = "Lucky dip"; } auto b = std::make_shared<Baggage>(); for (size_t i = 0; i < kArms; ++i) b->from[i] = baggage()->from[i]; setBaggage (b); }
             soundsChanged++;
             say (only < 0 ? String ("New drums. UNDO if you hate them.") : String (arms()[(size_t) only].name) + ": " + (got[(size_t) only] != nullptr ? got[(size_t) only]->name : String ("nothing readable")));
         };

@@ -4,6 +4,7 @@
 #include "KitFile.h"
 #include "FactoryKits.h"
 #include "Crate.h"
+#include "Launchpad.h"
 
 // Where things are kept on disk. The tests point these somewhere else.
 struct Places
@@ -11,6 +12,7 @@ struct Places
     static juce::File& kits();          // one .kit.zip per saved kit
     static juce::File& crate();         // remembers the last sample folder
     static juce::File& skin();          // remembers which skin the window wears
+    static juce::File& launchpad();     // remembers whether to use one
     static juce::File& gridTheory();    // Grid Theory's Instruments folder
 };
 
@@ -55,7 +57,7 @@ public:
     float macroNow (int macro) const;       // where it is, with whatever a MIDI controller has done to it
 
     // Sounds. All from the message thread; reading and decoding happen on another one.
-    void load (int arm, const juce::Array<juce::File>&, bool alongside);    // alongside: keep what is there and add variations
+    void load (int arm, const juce::Array<juce::File>&, bool alongside, int at = -1);    // alongside: keep what is there and add variations, at the end unless told where
     void loadHeap (const juce::Array<juce::File>&);                         // a pile of files, or a folder: sorted out by name
     void removeTake (int arm, int take);                                    // -1: all of them
     octo::Takes::Ptr takes (int arm) const { return engine.shelf.get (arm); }
@@ -69,6 +71,21 @@ public:
     void loadKitFile (const juce::File&);
     bool saveKit (const juce::File&, const juce::String& name);
     void emptyKit();
+    void turnKit (int by);              // the next one along, made for you or your own
+    using Opened = std::function<void (std::shared_ptr<octo::Kit>, juce::String why)>;
+    void lookInside (const juce::File&, Opened);        // reads a kit and changes nothing
+
+    // Building one, a sound at a time. Each of these is one step for UNDO.
+    using Sounds = juce::ReferenceCountedArray<octo::Sample>;
+    int place (int arm, const Sounds&, int at = -1);                    // before that variation, or at the end; says how many there was room for
+    void moveTake (int from, int take, int to, int at = -1);            // to another arm, or to another place on the same one
+    void setAside (int arm, int take);                                  // still in the kit, but nobody plays it
+    void takeBack (int spare, int sound, int arm, int at = -1);         // and the other way
+    void dropSpare (int spare, int sound);
+    std::shared_ptr<const octo::Baggage> baggage() const { const juce::ScopedLock sl (words); return baggage_; }     // never null
+    void describe (const juce::String&);
+    void audition (octo::Sample::Ptr);                                  // hear it without putting it in the kit
+    void auditionFile (const juce::File&);
 
     // The crate
     octo::Crate crate;
@@ -92,6 +109,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     octo::Engine engine;
+    std::unique_ptr<LaunchpadHub> launchpad;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
@@ -101,8 +119,9 @@ private:
     octo::Kit collect() const;
     void apply (const octo::Kit&, bool respectLocks);
     void work (std::function<std::function<void()> ()> job);      // off the message thread, then what it returns back on it
+    void setBaggage (std::shared_ptr<const octo::Baggage>);
     void setTakes (int arm, octo::Takes::Ptr, bool wholeThing);
-    void timerCallback() override { engine.shelf.tidy(); }
+    void timerCallback() override { engine.shelf.tidy(); engine.audition.tidy(); }
 
     struct Raw
     {
@@ -117,12 +136,12 @@ private:
     std::array<std::atomic<float>*, 11> mix_ {};      // in the order of mixIds()
     double bpm = 120;
 
-    struct Moment { std::map<juce::String, float> values; std::array<octo::Takes::Ptr, octo::kArms> takes; juce::String name; };
+    struct Moment { std::map<juce::String, float> values; std::array<octo::Takes::Ptr, octo::kArms> takes; juce::String name; std::shared_ptr<const octo::Baggage> baggage; };
     std::vector<Moment> moments;
-    juce::CriticalSection words; juce::String kitName_, news_;
+    juce::CriticalSection words; juce::String kitName_, news_; std::shared_ptr<const octo::Baggage> baggage_ { std::make_shared<octo::Baggage>() };
     juce::File crateFolder_; bool shuffleWhenReady = false;
     std::array<int, octo::kArms> asked {};      // so a slow load can't land on top of a newer one
-    juce::Random dice;
+    int listening = 0; juce::Random dice;
     juce::ThreadPool pool { juce::ThreadPoolOptions{}.withThreadName ("Octo Punch loader").withNumberOfThreads (1) };
     JUCE_DECLARE_WEAK_REFERENCEABLE (OctoPunchProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OctoPunchProcessor)

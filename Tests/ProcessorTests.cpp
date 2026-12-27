@@ -1,4 +1,4 @@
-// The whole plugin, short of a DAW: loading, kits, projects, outputs, shuffling. Run with a folder to leave a kit in it for tools/check-kit.mjs.
+// The whole plugin, short of a DAW: loading, kits, projects, outputs, shuffling. Run with the names of some tests to do only those, or a folder to leave a kit in it for tools/check-kit.mjs.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Skin.h"
@@ -225,15 +225,147 @@ static void skinsToo()
     for (int skin = 0; skin < skins::kSkins; ++skin) on ([&] { board().wear (skin); board().drummer().advance (0.016); e.reset(); e.reset (p->createEditor()); });       // closed in the middle of a frame
     on ([&] { e.reset(); });
 }
+// ---------- kits from elsewhere ----------
+static String hashOf (const File& f) { return juce::SHA256 (f).toHexString(); }
+static File zipOf (const String& name, const String& entry, const String& json, const std::vector<std::pair<String, File>>& more, const String& extra = {}, const String& extraText = {})
+{
+    juce::ZipFile::Builder z; const auto text = [&] (const String& at, const String& t) { z.addEntry (new juce::MemoryInputStream (t.toRawUTF8(), t.getNumBytesAsUTF8(), true), 0, at, juce::Time (2026, 0, 1, 0, 0)); };
+    text (entry, json); if (extra.isNotEmpty()) text (extra, extraText); for (auto& [at, file] : more) z.addFile (file, 0, at);
+    const auto f = room.getChildFile (name); f.deleteFile(); juce::FileOutputStream o (f); z.writeToStream (o, nullptr); return f;
+}
+static juce::var manifestOf (const File& kit) { juce::ZipFile z (kit); const std::unique_ptr<juce::InputStream> in (z.createStreamForEntry (z.getIndexOfFileName ("manifest.json"))); return in == nullptr ? juce::var() : juce::JSON::parse (in->readEntireStreamAsString()); }
+static juce::var instrument (const juce::var& m, const String& role) { if (auto* l = m["kit"]["instruments"].getArray()) for (auto& i : *l) if (i["role"].toString() == role) return i; return {}; }
+
+// Ten drums, eight arms, and things in it that only The Breakery and DOWNBEAT understand. All of it has to come back out.
+static void strangers()
+{
+    std::vector<std::pair<String, File>> files; String list; int n = 0;
+    const auto sound = [&] (const char* name) { const auto f = wav ("strangers/" + String (name), 150 + 40 * ++n, 0.1); files.emplace_back ("samples/" + String (n) + ".wav", f); list << (n > 1 ? "," : "") << "{\"id\":\"" << hashOf (f) << "\",\"file\":\"samples/" << n << ".wav\",\"name\":\"" << name << "\"}"; return "\"sample\":\"" + hashOf (f) + "\",\"name\":\"" + name + "\""; };
+    String ins; const auto add = [&] (const String& role, const String& samples, const String& more = {}) { ins << (ins.isEmpty() ? "" : ",") << "{\"role\":\"" << role << "\",\"samples\":[" << samples << "]" << more << "}"; };
+    add ("kick", "{" + sound ("k1.wav") + ",\"weight\":3},{" + sound ("k2.wav") + "}", ",\"selection\":\"weighted\",\"label\":\"BOOM\",\"ext\":{\"downbeat\":{\"step\":7}}");
+    add ("snare", "{" + sound ("s1.wav") + "},{" + sound ("s2.wav") + ",\"primary\":true},{" + sound ("s3.wav") + "}", ",\"selection\":\"fixed\"");
+    add ("hat-closed", "{" + sound ("loud.wav") + ",\"velocity\":[64,127]},{" + sound ("soft.wav") + ",\"velocity\":[0,63]}", ",\"selection\":\"velocity\",\"choke\":{\"group\":\"hats\"}");
+    add ("hat-open", "{" + sound ("open.wav") + "}", ",\"choke\":{\"group\":\"hats\"}");
+    for (auto* r : { "tom-low", "tom-high", "fx", "clap" }) add (r, "{" + sound ((String (r) + ".wav").toRawUTF8()) + "}");
+    add ("ride", "{" + sound ("ride.wav") + "}", ",\"ext\":{\"the-breakery\":{\"pan\":0.25}}"); add ("x:cow-bell", "{" + sound ("moo.wav") + "}");
+    const auto f = zipOf ("strangers.kit.zip", "manifest.json", "{\"format\":\"slopfactory-kit\",\"version\":1,\"kit\":{\"name\":\"Strangers\",\"description\":\"From afar\",\"ext\":{\"downbeat\":{\"swing\":12}},\"instruments\":[" + ins + "]},\"samples\":[" + list + "]}", files);
+
+    Plug p; on ([&] { p->loadKitFile (f); }); CHECK (until ([&] { return p->kitName() == "Strangers"; }));
+    for (int i = 0; i < kArms; ++i) CHECK (p.count (i) > 0);
+    CHECK (p.count (0) == 2); CHECK (p.count (1) == 1); CHECK (p.name (1) == "s2.wav"); CHECK (p.name (2, 0) == "soft.wav"); CHECK (p.name (2, 1) == "loud.wav");
+    on ([&] { NEAR (p->value (2, "pick"), 2, 0); CHECK (p->value (2, "choke") > 0); NEAR (p->value (2, "choke"), p->value (3, "choke"), 0); CHECK (p->news().contains ("spare")); });
+    const auto names = [&] { juce::StringArray a; on ([&] { for (auto& x : p->baggage()->spares) for (auto* s : x.takes->list) a.add (s->name); }); a.sort (false); return a.joinIntoString (" "); };
+    CHECK (names() == "moo.wav ride.wav s1.wav s3.wav");
+    on ([&] { bool bell = false; for (auto& x : p->baggage()->spares) bell |= x.name() == "COW BELL"; CHECK (bell); CHECK (p->baggage()->description == "From afar"); });
+
+    // saved again, nothing of theirs has gone
+    const auto again = OctoPunchProcessor::kitFile ("Strangers Too"); on ([&] { CHECK (p->saveKit (again, "Strangers Too")); }); const auto m = manifestOf (again); if (left != File()) { left.createDirectory(); again.copyFileTo (left.getChildFile ("strangers.kit.zip")); }
+    CHECK ((int) m["kit"]["ext"]["downbeat"]["swing"] == 12); CHECK (m["kit"]["description"].toString() == "From afar"); CHECK (m["samples"].size() == n);
+    const auto kick = instrument (m, "kick"); CHECK (kick["label"].toString() == "BOOM"); CHECK (kick["selection"].toString() == "weighted"); CHECK ((int) kick["ext"]["downbeat"]["step"] == 7); CHECK ((int) kick["samples"][0]["weight"] == 3);
+    NEAR ((double) instrument (m, "ride")["ext"]["the-breakery"]["pan"], 0.25, 1e-6); CHECK (instrument (m, "x:cow-bell").isObject());
+    // and opened again it is the same kit, with the same ones to one side
+    on ([&] { p->emptyKit(); }); CHECK (names().isEmpty()); on ([&] { p->loadKitFile (again); }); CHECK (until ([&] { return p->kitName() == "Strangers Too"; })); CHECK (names() == "moo.wav ride.wav s1.wav s3.wav"); CHECK (p.count (0) == 2);
+    // a project remembers them as well
+    juce::MemoryBlock saved; on ([&] { p->getStateInformation (saved); p->emptyKit(); p->setStateInformation (saved.getData(), (int) saved.getSize()); }); CHECK (names() == "moo.wav ride.wav s1.wav s3.wav");
+    // one that has been spoiled is refused, and changes nothing
+    files[3].second.appendText ("x"); const auto bad = zipOf ("bad.kit.zip", "manifest.json", juce::JSON::toString (manifestOf (f)), files); on ([&] { p->loadKitFile (bad); }); CHECK (until ([&] { return p->news().contains ("damaged"); })); CHECK (p.count (0) == 2);
+}
+// The Breakery's first format.
+static void oldBreakery()
+{
+    const auto a = wav ("old/kick.wav", 90), b = wav ("old/ride.wav", 700), c = wav ("old/kick b.wav", 95); const auto id = [] (const File& f) { return "\"" + hashOf (f) + "\""; };
+    const auto manifest = "{\"format\":\"slopfactory-bundle\",\"version\":1,\"app\":\"the-breakery-kit\",\"project\":\"kit.json\",\"samples\":[{\"id\":" + id (a) + ",\"file\":\"samples/a.wav\",\"name\":\"kick.wav\"},{\"id\":" + id (b) + ",\"file\":\"samples/b.wav\",\"name\":\"ride.wav\"},{\"id\":" + id (c) + ",\"file\":\"samples/c.wav\",\"name\":\"kick b.wav\"}]}";
+    const auto doc = "{\"format\":\"breakery-kit\",\"version\":1,\"name\":\"Old Loaf\",\"items\":[{\"id\":\"1\",\"name\":\"kick.wav\",\"cat\":\"kick\",\"audio\":" + id (a) + "},{\"id\":\"2\",\"name\":\"ride.wav\",\"cat\":\"ride\",\"audio\":" + id (b) + "},{\"id\":\"3\",\"name\":\"kick b.wav\",\"cat\":\"kick\",\"audio\":" + id (c) + "}],\"settings\":{\"kick\":{\"mode\":\"roundrobin\"}}}";
+    const auto f = zipOf ("Old Loaf.breakery-kit", "manifest.json", manifest, { { "samples/a.wav", a }, { "samples/b.wav", b }, { "samples/c.wav", c } }, "kit.json", doc);
+    Plug p; on ([&] { p->loadKitFile (f); }); CHECK (until ([&] { return p->kitName() == "Old Loaf"; })); CHECK (p.count (0) == 2); CHECK (p.name (0, 1) == "kick b.wav"); on ([&] { NEAR (p->value (0, "pick"), 0, 0); });
+    bool ride = false; for (int i = 1; i < kArms; ++i) ride |= p.name (i) == "ride.wav"; CHECK (ride);
+}
+// Moving sounds about, a step at a time, and back.
+static void building()
+{
+    Plug p; const auto a = wav ("a.wav", 200), b = wav ("b.wav", 400), c = wav ("c.wav", 600);
+    on ([&] { p->emptyKit(); p->load (0, { a, b, c }, false); }); CHECK (until ([&] { return p->takes (0) != nullptr && p->takes (0)->list.size() == 3; }));
+    const auto row = [&] (int arm) { String s; for (int i = 0; i < p.count (arm); ++i) s << p.name (arm, i)[0]; return s; };
+    on ([&] { p->moveTake (0, 0, 0); }); CHECK (row (0) == "bca"); on ([&] { p->moveTake (0, 2, 0, 0); }); CHECK (row (0) == "abc"); on ([&] { p->moveTake (0, 0, 0, 2); }); CHECK (row (0) == "bac" || row (0) == "bca"); on ([&] { p->goBack(); }); CHECK (row (0) == "abc");
+    on ([&] { p->moveTake (0, 1, 5); }); CHECK (row (0) == "ac"); CHECK (row (5) == "b"); on ([&] { p->goBack(); }); CHECK (row (0) == "abc"); CHECK (p.count (5) == 0);
+    const auto spares = [&] { int n = 0; on ([&] { for (auto& x : p->baggage()->spares) n += x.takes->list.size(); }); return n; };
+    on ([&] { p->setAside (0, 0); }); CHECK (row (0) == "bc"); CHECK (spares() == 1); on ([&] { p->takeBack (0, 0, 3); }); CHECK (row (3) == "a"); CHECK (spares() == 0); on ([&] { p->goBack(); }); CHECK (spares() == 1); CHECK (p.count (3) == 0);
+    on ([&] { p->dropSpare (0, 0); }); CHECK (spares() == 0); on ([&] { p->goBack(); }); CHECK (spares() == 1);
+    on ([&] { p->moveTake (9, 0, 0); p->moveTake (0, 40, 1); p->setAside (4, 0); p->takeBack (7, 7, 0); p->dropSpare (-1, 0); }); CHECK (row (0) == "bc"); CHECK (spares() == 1);       // nonsense
+    on ([&] { OctoPunchProcessor::Sounds s; for (int i = 0; i < 12; ++i) s.add (p->takes (0)->list[0]); CHECK (p->place (0, s, 0) <= kMaxTakes - 2); }); CHECK (p.count (0) <= kMaxTakes); CHECK (p.name (0, p.count (0) - 1) == "c.wav");
+    // hearing one: it comes out, the kit is untouched, and it stops when told
+    const auto hush = [&] (bool with) { on ([&] { p->reset(); if (with) p->audition (p->takes (0)->list[0]); else p->audition (nullptr); }); float m = 0; on ([&] { juce::AudioBuffer<float> x (2, 256); juce::MidiBuffer q; for (int i = 0; i < 8; ++i) { x.clear(); p->processBlock (x, q); if (i > 3) m = juce::jmax (m, x.getMagnitude (0, 256)); } }); return m; };
+    CHECK (hush (true) > 0.05f); CHECK (hush (false) < 0.001f); on ([&] { p->auditionFile (a); }); juce::Thread::sleep (60); CHECK (until ([&] { juce::AudioBuffer<float> x (2, 256); x.clear(); juce::MidiBuffer q; p->processBlock (x, q); return x.getMagnitude (0, 256) > 0.05f; }, 2000));
+}
+static void builderWindow()
+{
+    Plug p; std::unique_ptr<juce::AudioProcessorEditor> e; const auto board = [&]() -> Board& { return static_cast<OctoPunchEditor*> (e.get())->board; };
+    on ([&] { e.reset (p->createEditor()); p->emptyKit(); CHECK (! board().builder.isVisible()); });
+    const auto dig = room.getChildFile ("dig"); for (auto* n : { "kick one.wav", "kick two.wav", "snare.wav" }) wav ("dig/" + String (n), 250, 0.05); on ([&] { p->openCrate (dig); board().build (true); }); CHECK (until ([&] { board().look_(); return board().builder.shownCount() == 3; }));
+    on ([&] { auto& b = board().builder; b.search.setText ("ONE", true); }); CHECK (until ([&] { return board().builder.shownCount() == 1; })); on ([&] { auto& b = board().builder; CHECK (b.shownName (0) == "kick one.wav"); b.select (0); b.add (0); }); CHECK (until ([&] { return p->takes (0) != nullptr && p->takes (0)->list.size() == 1; })); CHECK (p.name (0) == "kick one.wav");
+    on ([&] { auto& b = board().builder; b.search.setText ("", false); b.browseFactory (1); CHECK (b.shownCount() >= kArms); b.select (0); b.add (0, 0); CHECK (p->takes (0)->list.size() == 2 && p->takes (0)->list[1]->name == "kick one.wav"); p->setAside (0, 0); });
+    for (int skin = 0; skin < skins::kSkins; ++skin) on ([&]
+    {
+        board().wear (skin); board().look_(); CHECK (board().builder.isVisible()); CHECK (board().builder.isParentOf (board().getComponentAt (560, 600)));      // still on top
+        const auto i = e->createComponentSnapshot (e->getLocalBounds()); CHECK (i.isValid()); board().build (false); CHECK (! board().builder.isVisible()); board().build (true);
+    });
+    on ([&] { auto& b = board().builder; b.name.setText ("Built Here"); b.about.setText ("By hand"); for (auto* c : b.getChildren()) if (auto* t = dynamic_cast<juce::TextButton*> (c); t != nullptr && t->getButtonText() == "SAVE") t->onClick(); });
+    CHECK (OctoPunchProcessor::kitFile ("Built Here").existsAsFile()); CHECK (manifestOf (OctoPunchProcessor::kitFile ("Built Here"))["kit"]["description"].toString() == "By hand"); CHECK (p->kitName() == "Built Here");
+    on ([&] { e.reset(); });
+}
+// A Launchpad that isn't there. The bytes are the ones in Novation's programmer's guide, not our own functions'.
+static void launchpads()
+{
+    namespace lp = octo::launchpad; using Bytes = std::vector<uint8_t>; using juce::MidiMessage;
+    CHECK (lp::modelForPortName ("Launchpad Mini MK3 LPMiniMK3 MIDI Out") == lp::Model::MiniMk3); CHECK (lp::modelForPortName ("Launchkey 49") == lp::Model::None);
+    CHECK (lp::modelForPortName ("Launchpad Mini MK3 LPMiniMK3 DAW Out") == lp::Model::None);       // that one is for Live
+    std::vector<Bytes> got; Plug p; on ([&] { CHECK (! LaunchpadHub::isOn()); p->launchpad->pretend (lp::Model::MiniMk3, [&] (const Bytes& b) { got.push_back (b); }); });
+    CHECK (std::find (got.begin(), got.end(), Bytes { 0xF0, 0x00, 0x20, 0x29, 0x02, 0x0D, 0x0E, 0x01, 0xF7 }) != got.end());      // programmer mode
+    auto& hub = *p->launchpad; const auto frame = [&] { on ([&] { hub.refresh(); }); };
+    const auto pad = [&] (int id, bool down) { hub.receive (MidiMessage::noteOn (1, id, (juce::uint8) (down ? 127 : 0))); }; const auto button = [&] (int id, bool down) { hub.receive (MidiMessage::controllerEvent (1, id, down ? 127 : 0)); };
+    const auto listen = [&] (int n = 2048) { float m = 0; on ([&] { juce::AudioBuffer<float> x (2, 256); juce::MidiBuffer q; for (int i = 0; i < n; i += 256) { x.clear(); p->processBlock (x, q); m = juce::jmax (m, x.getMagnitude (0, 256)); } }); return m; };
+    got.clear(); frame(); size_t lights = 0; for (auto& b : got) { CHECK (b.size() > 8 && b[0] == 0xF0 && b[5] == 0x0D && b[6] == 0x03 && b.back() == 0xF7); for (auto x : Bytes (b.begin() + 1, b.end() - 1)) CHECK (x < 128); lights += (b.size() - 8) / 5; } CHECK (lights >= 80);      // the first frame lights everything
+    juce::Thread::sleep (30); for (int i = 0; i < 400 && ! got.empty(); ++i) { got.clear(); frame(); juce::Thread::sleep (10); } CHECK (got.empty());       // and once the word has gone by and nothing changes, nothing is sent
+
+    // PADS: KICK at the bottom left, harder to the right, and it is chosen
+    const auto hits = [&] (int arm) { return p->engine.seen[(size_t) arm].hits.load(); }; const auto before = hits (0); p.play ({}, 256);
+    pad (11, true); const float soft = listen(); CHECK (soft > 0.005f); CHECK (hits (0) == before + 1); pad (11, false); on ([&] { p->reset(); }); pad (14, true); const float loud = listen(); CHECK (loud > soft * 1.2f); pad (14, false);
+    pad (15, true); listen(); frame(); CHECK (hits (1) > 0); CHECK (p->chosen == 1); pad (15, false); pad (88, true); listen(); frame(); CHECK (hits (7) > 0); CHECK (p->chosen == 7); pad (88, false);
+    // a sound that lasts as long as it's held lasts as long as the pad is held
+    const auto l = wav ("long.wav", 200, 3); on ([&] { p->load (0, { l }, false); }); CHECK (until ([&] { return p.count (0) == 1 && p.name (0) == "long.wav"; })); on ([&] { p->reset(); p->set (0, "play", 1); }); pad (13, true); CHECK (listen (24000) > 0.05f); CHECK (listen (4096) > 0.05f); pad (13, false); listen (9600); CHECK (listen (4096) < 0.001f);
+
+    // TAKES: a row for each arm from the top, a pad for each variation, and none where there are none
+    button (97, true); button (97, false); frame(); on ([&] { CHECK (hub.surface.getView() == PadSurface::viewTakes); p->loadFactory (0); }); frame();
+    int many = -1; for (int i = 0; i < kArms; ++i) if (p.count (i) == 3) many = i; CHECK (many >= 0); if (many >= 0) { const int row = (8 - many) * 10; const auto was = hits (many); pad (row + 3, true); listen(); CHECK (hits (many) == was + 1); CHECK (p->engine.seen[(size_t) many].take == 2); pad (row + 3, false); pad (row + 8, true); listen(); CHECK (hits (many) == was + 1); pad (row + 8, false); }
+    // LEVEL
+    button (98, true); frame(); pad (73, true); frame(); on ([&] { NEAR (p->value (2, "level"), 0, 0.1); }); pad (13, true); frame(); on ([&] { NEAR (p->value (2, "level"), -48, 0.1); });
+    // MIX: mute is a switch, a throw goes back where it was, even if the view has changed in the meantime
+    button (95, true); frame(); pad (82, true); frame(); pad (82, false); frame(); on ([&] { NEAR (p->value (1, "mute"), 1, 0); }); pad (82, true); frame(); on ([&] { NEAR (p->value (1, "mute"), 0, 0); });
+    on ([&] { p->set (1, "echo", 20); }); pad (42, true); frame(); on ([&] { NEAR (p->value (1, "echo"), 100, 0.1); }); pad (42, false); frame(); on ([&] { NEAR (p->value (1, "echo"), 20, 0.1); });
+    pad (42, true); frame(); button (96, true); frame(); pad (42, false); frame(); on ([&] { NEAR (p->value (1, "echo"), 20, 0.1); });
+    // the column: hold INK, let go; stop; undo; next kit
+    on ([&] { p->set (String ("ink"), 10); }); button (59, true); frame(); on ([&] { CHECK (p->value (String ("ink")) > 70); }); button (59, false); frame(); on ([&] { NEAR (p->value (String ("ink")), 10, 0.1); });
+    const auto name = p->kitName(); button (92, true); frame(); CHECK (p->kitName() != name); button (69, true); frame(); CHECK (p->kitName() == name);
+    on ([&] { p->set (0, "play", 0); }); pad (14, true); listen (512); button (19, true); frame(); listen (4096); CHECK (listen() < 0.001f);
+    // anything at all may arrive
+    juce::Random d (9); for (int i = 0; i < 4000; ++i) { hub.receive (d.nextBool() ? MidiMessage::noteOn (1 + d.nextInt (16), d.nextInt (128), (juce::uint8) d.nextInt (128)) : MidiMessage::controllerEvent (1, d.nextInt (128), d.nextInt (128))); if (i % 100 == 0) { frame(); listen (256); } }
+    // unplugged with a throw still held: it lets go, and the device gets its own lights back
+    button (95, true); frame(); on ([&] { p->set (1, "cave", 5); }); for (int i = 11; i < 89; ++i) if (lp::isGridPad (i)) pad (i, false); frame(); on ([&] { p->set (1, "cave", 5); }); pad (32, true); frame(); on ([&] { NEAR (p->value (1, "cave"), 100, 0.1); got.clear(); hub.pretend (lp::Model::None, nullptr); NEAR (p->value (1, "cave"), 5, 0.1); });
+    CHECK (std::find (got.begin(), got.end(), Bytes { 0xF0, 0x00, 0x20, 0x29, 0x02, 0x0D, 0x0E, 0x00, 0xF7 }) != got.end()); on ([&] { CHECK (hub.connected().isEmpty()); });
+    // every other model at least draws, and never sends a byte it shouldn't
+    for (auto m : { lp::Model::ProMk3, lp::Model::X, lp::Model::ProMk1, lp::Model::Mk2, lp::Model::Legacy }) for (int v = 0; v < PadSurface::kViews; ++v) on ([&] { got.clear(); hub.pretend (m, [&] (const Bytes& b) { got.push_back (b); }); hub.surface.setView ((PadSurface::View) v); hub.refresh(); CHECK (! got.empty()); for (auto& b : got) for (size_t i = 1; i + (b[0] == 0xF0) < b.size(); ++i) CHECK (b[i] < 128); });
+}
 static std::atomic<bool> finished { false };
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI init;
     room = File::getSpecialLocation (File::tempDirectory).getNonexistentChildFile ("octopunch-tests", ""); room.createDirectory();
-    Places::kits() = room.getChildFile ("kits"); Places::crate() = room.getChildFile ("crate.txt"); Places::skin() = room.getChildFile ("settings/skin.txt"); Places::gridTheory() = room.getChildFile ("Instruments");
-    if (argc > 2) { fromCore (File::getCurrentWorkingDirectory().getChildFile (argv[2])); std::cout << (failures == 0 ? "ok      a kit from slopfactory-core\n" : "BROKEN  a kit from slopfactory-core\n"); room.deleteRecursively(); return failures != 0; }
-    if (argc > 1) left = File::getCurrentWorkingDirectory().getChildFile (argv[1]);
-    std::thread t ([] { runAll ({ { "factory", factory }, { "loading", loading }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo } });
+    Places::kits() = room.getChildFile ("kits"); Places::crate() = room.getChildFile ("crate.txt"); Places::skin() = room.getChildFile ("settings/skin.txt"); Places::launchpad() = room.getChildFile ("settings/launchpad.txt"); Places::gridTheory() = room.getChildFile ("Instruments");
+    if (argc == 3 && String (argv[2]).endsWith (".zip")) { fromCore (File::getCurrentWorkingDirectory().getChildFile (argv[2])); std::cout << (failures == 0 ? "ok      a kit from slopfactory-core\n" : "BROKEN  a kit from slopfactory-core\n"); room.deleteRecursively(); return failures != 0; }
+    const std::vector<Test> all { { "factory", factory }, { "loading", loading }, { "projects", projects }, { "missing", missing }, { "kits", kits }, { "mixing", mixing }, { "outputs", outputs }, { "shuffling", shuffling }, { "midiControl", midiControl }, { "gridTheory", gridTheory }, { "window", window }, { "skins", skinsToo }, { "strangers", strangers }, { "oldBreakery", oldBreakery }, { "building", building }, { "builderWindow", builderWindow }, { "launchpads", launchpads } };
+    std::vector<Test> these; for (int i = 1; i < argc; ++i) for (auto& t : all) if (String (argv[i]) == t.name) these.push_back (t);
+    if (these.empty()) { these = all; if (argc > 1) left = File::getCurrentWorkingDirectory().getChildFile (argv[1]); }
+    std::thread t ([&] { runAll (these);
         finished = true;
        #if ! JUCE_MAC
         juce::MessageManager::callAsync ([] { juce::MessageManager::getInstance()->stopDispatchLoop(); });

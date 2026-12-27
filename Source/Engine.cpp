@@ -34,10 +34,14 @@ void Engine::reset()
     for (auto& e : seen) { e.loud = 0; e.head = -1; }
 }
 
-void Engine::tap (int arm, float velocity, int take)
+void Engine::tap (int arm, float velocity, int take, int key) { queue ({ arm, velocity, take, key }); }
+void Engine::release (int key) { queue ({ -1, 0, -1, key }); }
+void Engine::queue (const Tap& t)
 {
+    const juce::SpinLock::ScopedLockType sl (tapping);      // never the audio thread
     const auto w = tapQueue.write (1);
-    if (w.blockSize1 > 0) taps[(size_t) w.startIndex1] = { arm, velocity, take };
+    if (w.blockSize1 > 0) taps[(size_t) w.startIndex1] = t;
+    else if (w.blockSize2 > 0) taps[(size_t) w.startIndex2] = t;
 }
 
 void Engine::noteOn (int note, float velocity)
@@ -369,7 +373,8 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
     shelf.collect (takes);
     {
         const auto r = tapQueue.read (tapQueue.getNumReady());
-        r.forEach ([this] (int i) { const auto& t = taps[(size_t) i]; hit (t.arm, t.velocity, -1, t.take); });
+        r.forEach ([this] (int i) { const auto& t = taps[(size_t) i]; if (t.arm < 0) noteOff (t.key); else hit (t.arm, t.velocity, t.key, t.take); });
+        if (quietPlease.exchange (false)) { for (auto& v : voices) if (v.on) kill (v); }
     }
 
     auto event = midi.begin(); const auto last = midi.end();
@@ -438,6 +443,8 @@ void Engine::process (const juce::MidiBuffer& midi, float* left, float* right, c
         juce::FloatVectorOperations::copy (left + at, mixL.data(), size);
         juce::FloatVectorOperations::copy (right + at, mixR.data(), size);
     }
+
+    audition.render (left, right, n, sr);
 
     std::array<juce::uint32, kArms> newest {}; std::array<float, kArms> head; head.fill (-1);
     for (auto& v : voices) if (v.on && v.order >= newest[(size_t) v.arm])

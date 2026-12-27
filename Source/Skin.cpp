@@ -121,7 +121,7 @@ SkinView::SkinView (Board& b) : board (b), proc (b.proc), wave (b.proc), note (b
     for (const auto& s : { KnobSpec { "echoRepeats", "REPEATS", "How many times it comes back" }, { "echoLevel", "LEVEL", "How loud the echo is" }, { "caveSize", "SIZE", "Cupboard to cathedral" }, { "caveTone", "TONE", "Left: muffled. Right: bright and splashy." }, { "caveLevel", "LEVEL", "How loud the cave is" },
                            { "smashPump", "PUMP", "How quickly it swells back up between hits" }, { "smashGrit", "GRIT", "Distortion on the flattened copy" }, { "smashLevel", "LEVEL", "How loud the flattened copy is" }, { "amount", "AMOUNT", "How much of what the kit is played through" } })
         addChildComponent (effects.add (new Ctl (*this, s.id, s.label, s.tip)));
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &armThrough, &through, &channel, &time, &reverse, &limit, &lock, &mute, &solo, &load, &roll, &save, &folder, &shuffle, &undo, &prev, &next, &skin, &more, &kit }) addChildComponent (c);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &wave, &note, &also, &armThrough, &through, &channel, &time, &reverse, &limit, &lock, &mute, &solo, &load, &roll, &save, &folder, &shuffle, &undo, &prev, &next, &skin, &build, &more, &kit }) addChildComponent (c);
     limit.attach (*proc.apvts.getParameter ("limit")); limit.setTooltip ("Rounds off peaks so the kit can't clip"); reverse.setTooltip ("Play it backwards"); lock.setTooltip ("Keep this arm as it is when SHUFFLE or another kit comes along");
     wave.onBrowse = [this] (bool m) { board.browse (proc.chosen, m); };
     load.onClick = [this] { board.browse (proc.chosen, false); }; load.setTooltip ("Find a sample for this arm. Choose several to get variations.");
@@ -131,6 +131,7 @@ SkinView::SkinView (Board& b) : board (b), proc (b.proc), wave (b.proc), note (b
     prev.onClick = [this] { board.turnKit (-1); }; next.onClick = [this] { board.turnKit (1); }; prev.setTitle ("Previous kit"); next.setTitle ("Next kit");
     kit.menu = [this] { return board.kitMenu(); }; kit.setTitle ("Kit");
     skin.onClick = [this] { board.show (board.skinMenu(), skin); }; skin.setTooltip ("Change how Octo Punch looks");
+    build.onClick = [this] { board.build (true); }; build.setTooltip ("Put a kit together: sounds from your folder and out of other kits");
     more.onClick = [this] { board.show (board.kitMenu(), more); }; more.setTooltip ("Open, export and everything else");
 }
 juce::TextButton& SkinView::tab (const String& name, const String& tip, int to)

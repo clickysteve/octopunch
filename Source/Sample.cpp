@@ -97,4 +97,31 @@ bool Shelf::collect (std::array<Takes::Ptr, kArms>& mine) noexcept
     changed = false;
     return true;
 }
+
+void Audition::play (Sample::Ptr s)
+{
+    tidy();
+    if (s != nullptr) { if (s->missing()) return; kept.addIfNotAlreadyThere (s); }
+    const juce::SpinLock::ScopedLockType sl (lock);
+    std::swap (next, s); changed = true;        // what was waiting is let go of here, and not by the audio thread
+}
+void Audition::tidy() { for (int i = kept.size(); --i >= 0;) if (kept.getObjectPointerUnchecked (i)->getReferenceCount() == 1) kept.remove (i); }
+
+void Audition::render (float* left, float* right, int n, double rate) noexcept
+{
+    if (changed.load (std::memory_order_acquire))
+        if (const juce::SpinLock::ScopedTryLockType sl (lock); sl.isLocked()) { after = next; next = nullptr; changed = false; if (now == nullptr) { now = after; after = nullptr; pos = 0; fade = 1; } else fade = juce::jmin (fade, 0.999f); }
+    const float down = (float) (1.0 / (0.004 * rate));
+    for (int i = 0; i < n && now != nullptr; ++i)
+    {
+        const auto& s = *now; const int at = (int) pos, last = s.length() - 1;
+        if (fade < 1) fade -= down;                 // on its way out, because something else was picked
+        if (at >= last || fade <= 0) { now = after; after = nullptr; pos = 0; fade = 1; if (now == nullptr) break; --i; continue; }
+        const float f = (float) (pos - at), g = 0.8f * fade;
+        const auto read = [&] (int c) { const auto* d = s.audio.getReadPointer (c); return d[at] + f * (d[at + 1] - d[at]); };
+        left[i] += g * read (0); right[i] += g * read (s.audio.getNumChannels() - 1);
+        pos += s.rate / rate;
+    }
+    on.store (now != nullptr, std::memory_order_relaxed);
+}
 } // namespace octo

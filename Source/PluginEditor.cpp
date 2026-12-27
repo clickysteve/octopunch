@@ -335,7 +335,8 @@ Board::Board (OctoPunchProcessor& p) : proc (p), stage (p), mixer (p), wave (p),
     soundTab.onClick = [this] { showMixer (false); }; mixerTab.onClick = [this] { showMixer (true); };
     soundTab.setTooltip ("One arm at a time: its sample and what is done to it"); mixerTab.setTooltip ("Everybody at once: levels, effects and what it's all played through");
     addAndMakeVisible (skin); skin.onClick = [this] { show (skinMenu(), skin); }; skin.setTooltip ("Change how Octo Punch looks");
-    addChildComponent (asker);
+    addAndMakeVisible (buildTab); buildTab.onClick = [this] { build (true); }; buildTab.setTooltip ("Put a kit together: sounds from your folder and out of other kits");
+    addChildComponent (builder); addChildComponent (asker);
     showMixer (p.mixing);
 }
 Board::~Board() = default;
@@ -343,14 +344,15 @@ void Board::reroll (int arm) { if (proc.crateFolder().isDirectory()) proc.shuffl
 void Board::wear (int which)
 {
     if (which == wearing) return;
-    wearing = which; view.reset(); if (onLook) onLook (skins::look (which));        // the look first: what a skin is made of measures its words in it
+    const bool building = builder.isVisible(); wearing = which; view.reset(); if (onLook) onLook (skins::look (which));        // the look first: what a skin is made of measures its words in it
     for (auto* c : getChildren()) c->setVisible (false);
     if (view = skins::make (which, *this); view != nullptr) { addAndMakeVisible (*view); view->setBounds (getLocalBounds()); view->turnTo (view->opening()); asker.toFront (false); chosenSeen = -1; }
     else
     {
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &stage, &kit, &prev, &next, &save, &folder, &shuffle, &undo, &soundTab, &mixerTab, &skin }) c->setVisible (true);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &stage, &kit, &prev, &next, &save, &folder, &shuffle, &undo, &soundTab, &mixerTab, &buildTab, &skin }) c->setVisible (true);
         chosenSeen = -1; showMixer (proc.mixing);
     }
+    if (building) builder.open();
     repaint();
 }
 juce::PopupMenu Board::skinMenu()
@@ -368,7 +370,7 @@ void Board::showMixer (bool on)
 }
 void Board::resized()
 {
-    mixer.setBounds (0, kCards, Mixer::W, Mixer::H); skin.setBounds (772, 90, 122, 32); soundTab.setBounds (898, 90, 104, 32); mixerTab.setBounds (1004, 90, 104, 32);
+    mixer.setBounds (0, kCards, Mixer::W, Mixer::H); skin.setBounds (772, 90, 72, 32); soundTab.setBounds (856, 90, 82, 32); mixerTab.setBounds (940, 90, 82, 32); buildTab.setBounds (1024, 90, 84, 32); builder.setBounds (getLocalBounds());
     stage.setBounds (0, 0, W, Stage::H); asker.setBounds (getLocalBounds());
     for (int i = 0; i < octo::kArms; ++i) cards[i]->setBounds (i * 140, kCards, 140, kPanel - kCards - 6);
     prev.setBounds (736, 14, 32, 32); kit.setBounds (772, 14, 224, 32); next.setBounds (1000, 14, 32, 32); save.setBounds (1036, 14, 72, 32);
@@ -399,8 +401,10 @@ void Board::choose (int arm)
 {
     proc.chosen = arm; wave.shown = 0; look_();
 }
+void Board::build (bool on) { if (on) builder.open(); else builder.close(); }
 void Board::look_()
 {
+    if (builder.isVisible()) builder.look_();
     if (view != nullptr) { view->look_(); return; }
     const int arm = proc.chosen;
     if (arm != chosenSeen)
@@ -463,11 +467,16 @@ juce::PopupMenu Board::kitMenu()
     m.addSectionHeader ("Made for you"); const auto& f = octo::factoryKitNames(); for (int i = 0; i < f.size(); ++i) m.addItem (f[i], true, f[i] == now, [this, i] { proc.loadFactory (i); });
     if (const auto mine = proc.savedKits(); ! mine.isEmpty()) { m.addSectionHeader ("Yours"); for (const auto& n : mine) m.addItem (n, true, n == now, [this, n] { proc.loadKitFile (OctoPunchProcessor::kitFile (n)); }); }
     m.addSeparator();
+    m.addItem ("Build a kit...", [this] { build (true); });
     m.addItem ("Start with an empty kit", [this] { proc.emptyKit(); });
     m.addItem ("Open a kit file...", [this] { browseKit(); });
-    m.addItem ("Export this kit to share...", [this] { exportKit(); });
+    m.addItem ("Export this kit to share...", [this] { exportKit (octo::KitFile::tidyName (proc.kitName())); });
     if (Places::kits().isDirectory()) m.addItem ("Show my kits in Finder", [] { Places::kits().startAsProcess(); });
     m.addSeparator();
+    juce::PopupMenu pads; const auto it = proc.launchpad->connected(); const bool useIt = LaunchpadHub::isOn();
+    pads.addItem ("Play and mix from a Launchpad", true, useIt, [useIt] { LaunchpadHub::setOn (! useIt); });
+    pads.addItem (! useIt ? "Off" : it.isNotEmpty() ? it + " connected" : String ("None found"), false, false, nullptr);
+    m.addSubMenu ("Launchpad", pads, true, nullptr, useIt);
     m.addItem ("Use Grid Theory's notes", [this] { proc.gridTheoryNotes(); proc.say ("Listening to Grid Theory's drum lanes."); });
     m.addItem ("Add Octo Punch to Grid Theory's instruments", [this] { const auto r = proc.tellGridTheory(); proc.say (r.wasOk() ? String ("Done. Pick Octo Punch as an Act's instrument.") : r.getErrorMessage()); });
     m.addSeparator();
@@ -477,9 +486,7 @@ juce::PopupMenu Board::kitMenu()
 }
 void Board::turnKit (int by)
 {
-    const auto& f = octo::factoryKitNames(); auto all = f; all.addArray (proc.savedKits());
-    int i = all.indexOf (proc.kitName()); i = i < 0 ? (by > 0 ? 0 : all.size() - 1) : (i + by + all.size()) % all.size();
-    if (i < f.size()) proc.loadFactory (i); else proc.loadKitFile (OctoPunchProcessor::kitFile (all[i]));
+    proc.turnKit (by);
 }
 void Board::askToSave()
 {
@@ -502,17 +509,21 @@ void Board::browse (int arm, bool more)
 }
 void Board::browseFolder()
 {
+    pickFolder ([this] (const juce::File& f) { proc.loadHeap ({ f }); });
+}
+void Board::pickFolder (Chosen then)
+{
     chooser = std::make_unique<juce::FileChooser> ("A folder of samples", proc.crateFolder());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c) { if (c.getResult().isDirectory()) proc.loadHeap ({ c.getResult() }); });
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [then] (const juce::FileChooser& c) { if (c.getResult().isDirectory()) then (c.getResult()); });
 }
-void Board::browseKit()
+void Board::browseKit() { pickKit ([this] (const juce::File& f) { proc.loadKitFile (f); }); }
+void Board::pickKit (Chosen then)
 {
-    chooser = std::make_unique<juce::FileChooser> ("Open a kit", Places::kits(), "*.zip");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) proc.loadKitFile (c.getResult()); });
+    chooser = std::make_unique<juce::FileChooser> ("Open a kit", Places::kits(), octo::KitFile::kOpens);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [then] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) then (c.getResult()); });
 }
-void Board::exportKit()
+void Board::exportKit (const String& n)
 {
-    const auto n = octo::KitFile::tidyName (proc.kitName());
     chooser = std::make_unique<juce::FileChooser> ("Export this kit", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (n + octo::KitFile::kEnding), "*.zip");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this, n] (const juce::FileChooser& c)
     { if (auto f = c.getResult(); f != juce::File()) { if (! f.getFileName().endsWithIgnoreCase (".zip")) f = f.getSiblingFile (f.getFileName() + octo::KitFile::kEnding); proc.saveKit (f, n); } });
@@ -524,4 +535,5 @@ OctoPunchEditor::OctoPunchEditor (OctoPunchProcessor& p) : AudioProcessorEditor 
     laf = skins::look (0); setLookAndFeel (laf.get()); addAndMakeVisible (board);
     setResizable (true, true); setResizeLimits (840, 600, 2240, 1600); getConstrainer()->setFixedAspectRatio ((double) Board::W / Board::H);
     setSize (Board::W, Board::H); board.wear (skins::load());
+    p.launchpad->claim();
 }

@@ -456,7 +456,7 @@ void Fight::layOut()
 {
     proc.mixing = page == mixerPage; for (auto* t : tabs) t->setVisible (page != billPage); if (page == billPage) { bill.setBounds (getLocalBounds()); bill.setVisible (true); bill.now = {}; bill.sounds = -2; bill.look_(); bill.toFront (false); return; }
     ring.setMode (page == mixerPage ? Ring::mixer : page == soundPage ? Ring::sound : Ring::fight); ring.setBounds (0, Ring::kTop, Ring::W, page == mixerPage ? 312 : Ring::H); ring.setVisible (true); ring.toBack();
-    put (prev, 404, 60, 28, 34); put (name, 434, 60, 176, 34); put (next, 612, 60, 28, 34); put (shuffle, 648, 60, 94, 34); put (folder, 744, 60, 84, 34); put (save, 830, 60, 64, 34); put (undo, 896, 60, 66, 34); put (skin, 964, 60, 64, 34); put (more, 1030, 60, 78, 34);
+    put (prev, 404, 60, 28, 34); put (name, 434, 60, 150, 34); put (next, 586, 60, 28, 34); put (build, 622, 60, 70, 34); put (shuffle, 694, 60, 86, 34); put (folder, 782, 60, 78, 34); put (save, 862, 60, 58, 34); put (undo, 922, 60, 60, 34); put (skin, 984, 60, 56, 34); put (more, 1042, 60, 66, 34);
     const auto bar = [&] (Ctl& c, int col, int row) { const int bx = 334 + col * 262, y = 609 + row * 46; put (c, { bx, y, 84, 32 }, { bx + 84, y, 96, 32 }, { bx + 180, y, 66, 32 }); };
     if (page == mixerPage) { for (int i = 0; i < octo::kArms; ++i) put (*channels[i], juce::roundToInt (Ring::drumX (i)) - 65, 440, 130, 356); return; }
     if (page == ringPage || page == soundPage) for (int i = 0; i < 12; ++i) bar (*knobs[i], i / 4, i % 4);

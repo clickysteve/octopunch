@@ -47,8 +47,11 @@ public:
     // Adds nothing to what is there already: writes the main pair, and each pair in `own` that isn't null.
     void process (const juce::MidiBuffer&, float* left, float* right, const std::array<std::array<float*, 2>, kArms>& own, int n, const Settings&);
 
-    void tap (int arm, float velocity, int take = -1);     // from the window: hit this one now
-    Shelf shelf;
+    void tap (int arm, float velocity, int take = -1, int key = kNoNote);     // from the window or a pad: hit this one now. With a key, it is held until release
+    void release (int key);
+    static constexpr int kPadKey = 1000;        // keys above the MIDI notes, so a pad and a note never let go of each other
+    void hush() { quietPlease = true; audition.play (nullptr); }         // everybody stop
+    Shelf shelf; Audition audition;
 
     // For the window to look at.
     struct Seen
@@ -94,7 +97,7 @@ private:
         float gl = 0, gr = 0; bool busy = false, was = false;
         std::array<float, kEffects> send {}; loopsab::CrossfadingOutputStage through; float gate = 0;
     };
-    struct Tap { int arm; float velocity; int take; };
+    struct Tap { int arm; float velocity; int take, key; };       // arm -1: let go of the key
 
     void hit (int arm, float velocity, int note, int take = -1);
     void noteOn (int note, float velocity); void noteOff (int note);
@@ -117,7 +120,8 @@ private:
     std::array<int, kArms> turn {};
     juce::uint32 rng = 0x0c70b055, order = 0;
 
-    std::array<Tap, 64> taps; juce::AbstractFifo tapQueue { 64 };
+    std::array<Tap, 64> taps; juce::AbstractFifo tapQueue { 64 }; juce::SpinLock tapping;     // the window and a Launchpad's own thread both tap
+    void queue (const Tap&); std::atomic<bool> quietPlease { false };
 
     // the shared effects
     using Pair = std::array<std::array<float, kChunk>, 2>;

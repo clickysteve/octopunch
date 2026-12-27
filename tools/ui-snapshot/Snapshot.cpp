@@ -1,15 +1,25 @@
 // Draws the real editor to PNGs without a window:  Snapshot <folder> [scene ...]
-// Scenes: rest, groove, fill (all at once), frenzy, asleep, muted, empty, save, small, live, mixer, mixersmall; bench times the drawing instead
+// Scenes: rest, groove, fill (all at once), frenzy, asleep, muted, empty, save, small, live, mixer, mixersmall, build, buildkit; bench times the drawing instead
 // In another skin, on another page:  <skin>:<scene>[:<page>], such as 1:groove:2
 #include "Skin.h"
 #include <iostream>
+#if JUCE_MAC
+ #define Point MacPoint      // it has its own
+ #define Component MacComponent
+ #include <CoreFoundation/CoreFoundation.h>
+ #undef Point
+ #undef Component
+ static void breathe() { CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, false); }     // let messages through
+#else
+ static void breathe() { juce::Thread::sleep (10); }      // so the build scenes are only full on a Mac
+#endif
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI init;
     const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "."); dir.createDirectory();
     juce::StringArray scenes; for (int i = 2; i < argc; ++i) scenes.add (argv[i]);
     if (scenes.isEmpty()) scenes = { "rest", "groove", "fill", "frenzy", "asleep", "muted", "empty", "save", "small", "mixer", "mixersmall" };
-    Places::skin() = dir.getChildFile ("no-such-file");       // not whatever this computer's owner has chosen
+    Places::skin() = dir.getChildFile ("no-such-file"); Places::launchpad() = dir.getChildFile ("no-such-pad");       // not whatever this computer's owner has chosen
     for (const auto& whole : scenes)
     {
         const auto bits = juce::StringArray::fromTokens (whole, ":", ""); const bool other = bits.size() > 1; const int skin = other ? bits[0].getIntValue() : 0, page = bits[2].getIntValue(); const auto s = other ? bits[1] : whole;
@@ -50,6 +60,13 @@ int main (int argc, char** argv)
             const auto f = dir.getChildFile (whole.replaceCharacter (':', '-') + ".png"); f.deleteFile(); juce::FileOutputStream out (f); juce::PNGImageFormat().writeImageToStream (all, out); continue;
         }
         if (s == "save") { e.board.askToSave(); e.board.asker.field.setText ("Wet Cement"); }
+        if (s.startsWith ("build"))      // an argument of its own: OP_KIT, a kit to open, and OP_CRATE, a folder to dig in
+        {
+            const auto wait = [&] { for (int i = 0; i < 200; ++i) { breathe(); if (i > 20 && ! p.isLoading() && ! p.crate.digging()) break; } };
+            if (const auto f = juce::SystemStats::getEnvironmentVariable ("OP_CRATE", {}); f.isNotEmpty()) { Places::crate() = dir.getChildFile ("no-such-crate"); p.openCrate (juce::File (f)); }
+            if (const auto f = juce::SystemStats::getEnvironmentVariable ("OP_KIT", {}); f.isNotEmpty()) p.loadKitFile (juce::File (f));
+            wait(); e.board.build (true); if (s == "buildkit") e.board.builder.browseFactory (1); wait(); e.board.look_(); e.board.builder.select (2);
+        }
         e.board.look_();
         const auto img = e.createComponentSnapshot (e.getLocalBounds(), true, s.endsWith ("small") ? 1.0f : 1.5f);
         const auto f = dir.getChildFile (whole.replaceCharacter (':', '-') + ".png"); f.deleteFile(); juce::FileOutputStream out (f); juce::PNGImageFormat().writeImageToStream (img, out);

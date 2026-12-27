@@ -6,6 +6,8 @@ namespace octo
 {
 enum Kind { kKick, kSnare, kHat, kOpen, kTom, kFx, kClap, kLoop, kOther, kKinds };
 
+const char* kindName (Kind);
+Kind kindNamed (const juce::String& nameOfASound);
 Kind kindOf (const juce::File&, const juce::File& root = {});       // by its name, and failing that by the folders it is in, up to root
 bool suits (Kind, int arm);
 
@@ -22,6 +24,7 @@ public:
     int size() const { const juce::ScopedLock sl (lock); int n = 0; for (auto& p : piles) n += p.size(); return n; }
     bool digging() const { return busy.load(); }
     juce::File pick (int arm, juce::Random&) const; // no file if there is nothing at all
+    juce::Array<std::pair<juce::File, Kind>> everything() const;        // all of it, by name
     std::function<void()> onChange;                 // message thread, when it has finished
 private:
     void run() override;

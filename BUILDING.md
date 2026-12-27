@@ -30,7 +30,7 @@ tools/check.sh
 | | |
 |---|---|
 | `EngineTests` | Timing to the sample, choking, variations, sample rates; that nothing is allocated on the audio thread; random abuse; speed. |
-| `ProcessorTests` | Loading, kits, projects whose samples have been deleted, outputs, shuffling, the window in every skin. |
+| `ProcessorTests` | Loading, kits, projects whose samples have been deleted, outputs, shuffling, the window in every skin, kits from other applications, the builder, and a pretend Launchpad. Name some tests to run only those: `build/ProcessorTests strangers launchpads`. |
 | `GridTheoryTests` | Grid Theory's real sequencer playing Octo Punch. Only there if its source is in `../grid-theory` (or `-DOP_GRID_THEORY=`). |
 | `HostTests` | Opens the finished VST3 as a DAW would. |
 | `tools/check-kit.mjs` | slopfactory-core reads a kit written here, and the other way round. Needs a built checkout in `../slopfactory-core` (or `OP_SLOPFACTORY_CORE`). |
@@ -38,7 +38,7 @@ tools/check.sh
 `auval -v aumu OctP Amfs` checks the AU once it is installed.
 
 `cmake --build build --target Snapshot`, then `build/Snapshot <folder> [scene ...]`, draws the window to PNGs without opening one.
-`build/Snapshot . bench` times a frame. For another skin, put its number first and a page last: `1:groove:2` is Fight night's mixer, `1:bench` its speed,
+`build/Snapshot . bench` times a frame. `build` is the kit builder; `OP_KIT` and `OP_CRATE` say which kit and folder to put in it. For another skin, put its number first and a page last: `1:groove:2` is Fight night's mixer, `1:bench` its speed,
 and `1:strip` one punch, frame by frame.
 
 ## How it fits together
@@ -48,6 +48,8 @@ and `1:strip` one punch, frame by frame.
 - `KitFile` reads and writes slopfactory-core's kit format. A DAW project is the same thing with a little more in it.
 - `Stage` is the drummer. It reads a few atomics that the engine leaves out for it, and draws on a thread of its own, so neither the audio nor the host's window waits for it.
 - `Painted` is the part of a drummer that does the drawing on another thread. `Skin.h` has what every skin shares (its controls, and `Scene`, which notices hits); `Sheet` and `Fight` are the skins. A new one says where the controls go and how a bar is drawn.
+- `Builder` is the kit builder, which lies over whichever skin is on.
+- `LaunchpadProtocol.h` is Grid Theory's, byte for byte where it matters: it has been run on a real Mini [MK3]. In `Launchpad`, `PadSurface` decides what the pads mean and `LaunchpadHub` looks after the device, which it opens itself and not through the DAW. Hits go to the engine straight from the MIDI thread; everything else waits for the next frame.
 - `Mixer` is the other half of the window, and `Controls.h` the knobs and menus that both halves use.
 - `OutputStage.h` comes from Loop Saboteur. There is one for each arm and one for the master.
 

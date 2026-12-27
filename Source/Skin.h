@@ -80,7 +80,7 @@ protected:
     juce::OwnedArray<Ctl> knobs, macros, effects; juce::OwnedArray<Picker> pickers;      // knobs and pickers in the order of armSpecs() and armChoices(); effects by effectIds
     Wave wave; NotePicker note, also; StageMenu armThrough, through; Picker channel, time;
     Switch reverse, limit, lock, mute, solo;
-    juce::TextButton load { "LOAD" }, roll { "ANOTHER" }, save { "SAVE" }, folder { "FOLDER" }, shuffle { "SHUFFLE" }, undo { "UNDO" }, prev { "<" }, next { ">" }, skin { "SKIN" }, more { "MORE" };
+    juce::TextButton load { "LOAD" }, roll { "ANOTHER" }, save { "SAVE" }, folder { "FOLDER" }, shuffle { "SHUFFLE" }, undo { "UNDO" }, prev { "<" }, next { ">" }, skin { "SKIN" }, build { "BUILD" }, more { "MORE" };
     MenuBox kit; juce::OwnedArray<juce::TextButton> tabs;
     int chosenSeen = -1, soundsSeen = -1;
 };

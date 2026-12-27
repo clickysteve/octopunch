@@ -8,7 +8,7 @@
 | Drop files on the octopus | They are sorted out by name (kick, snare, closed hat...) and handed round. |
 | Drop files on the waveform, or press **+** | They are added as variations. |
 | Drop a folder anywhere | It becomes your folder, and a kit is picked from it. |
-| Drop a `.kit.zip` | The kit loads. |
+| Drop a `.kit.zip` or a `.breakery-kit` | The kit loads. |
 
 WAV, AIFF, FLAC and Ogg, and on a Mac MP3, M4A and whatever else Core Audio reads. One file can be up to 64 MB.
 
@@ -105,6 +105,49 @@ An arm with its own output takes its output stage with it, but its echo, cave an
 A white dot on a knob shows where a MIDI controller has taken it. Move the knob to take it back.
 **PLAYED THROUGH** runs the kit through one of Loop Saboteur's output stages; its **AMOUNT** is in the mixer. **SOFT LIMIT** rounds off peaks.
 
+## Building a kit
+
+**BUILD** opens the kit builder over the window. What you build is the kit that is playing, so leave a sequencer running if you like.
+
+- **On the left**, sounds. The menu at the top chooses where from: your folder, or the inside of any kit, yours, ours or a file. Search by
+  name, or press **FITS KICK** (or whichever arm is chosen) to see only what suits it. Clicking a sound plays it by itself.
+- **On the right**, the arms, with up to eight variations each. Drag sounds onto an arm, or press Return, double-click or **ADD** to give them to
+  the chosen one. Select several to add them all. Files dragged in from the Finder work too.
+- Drag a variation along to change its place, or to another arm. Its cross takes it out. The words under an arm's name are how it chooses
+  between them; click to change.
+- **SPARE** holds sounds that are in the kit but that nobody plays. Drag things there to keep them for later, and back to use them. Double-click
+  gives one to the chosen arm.
+- **1** to **8** play the arms, Space repeats the last sound, Cmd-Z undoes, Esc closes.
+
+**SAVE** keeps the kit in the kit menu under its name; **EXPORT** makes one file to share. A name and a line about it travel with it.
+
+## Launchpad
+
+Octo Punch can be played from a Novation Launchpad. It is laid out for the Mini [MK3], and also knows the X, the Pro [MK3], the 2015 Pro, the MK2
+and the originals.
+
+1. If Grid Theory is using the Launchpad, switch it off there first. Only one of them can have it.
+2. In your DAW, untick the Launchpad as a MIDI input, or every pad will play twice.
+3. In the kit menu, choose **Launchpad > Play and mix from a Launchpad**. It is off until you do. The same setting covers every Octo Punch on this
+   computer, and the Launchpad belongs to whichever window was opened last.
+
+The four buttons along the top right choose what the pads do:
+
+| Button (Mini) | Pads |
+|---|---|
+| **Drums**: PADS | Each arm has a block, four wide and two high: KICK and SNARE nearest you, then HAT and OPEN, the toms, FX and CLAP. The Mini can't feel how hard you hit, so further right in a block is harder. |
+| **Keys**: TAKES | A row for each arm, KICK at the top, and a pad for each variation. |
+| **User**: LEVEL | Eight faders, one for each arm, from -48 to +6 dB. |
+| **Session**: MIX | A column for each arm. From the top: mute, solo, lock, reverse; hold for echo, cave and smash; and the bottom row plays it. |
+
+The first two arrows change kit and the other two choose an arm. Down the right-hand side, from the top:
+
+| | |
+|---|---|
+| **SHUFFLE, ANOTHER, UNDO** | As in the window. ANOTHER is for the chosen arm. |
+| **INK, DIVE, SQUEEZE, SNIP** | Pushed up for as long as you hold them. |
+| **STOP** | Silences everything that is ringing. |
+
 ## Shuffling
 
 **FOLDER** chooses a folder; everything in it and below it is sorted by name. **SHUFFLE** deals every unlocked arm a new
@@ -114,6 +157,11 @@ sound that suits it. If it picks a long break, it plays one sixteenth of it. **U
 
 **SAVE** keeps a kit, with its samples, in `~/Library/Audio/Presets/AMFAS/Octo Punch`. *Export* in the kit menu puts one
 wherever you like, to send to somebody. A shared kit never says where your samples were on your disk.
+
+**IMPORT** in the builder, or *Open a kit file* in the kit menu, opens Slop Factory kits from The Breakery, DOWNBEAT or anything else that writes
+them, and `.breakery-kit` files from The Breakery's first release. Arms take the drums that suit them. If a kit has more drums than you have arms,
+the others wait under **SPARE** in the builder. They stay in the kit when you save it, and so does everything other applications have
+noted down in it, so a kit can go back where it came from without losing anything.
 
 Notes, outputs, mutes, solos and locks belong to your project, not to the kit, so changing kits doesn't undo your routing.
 

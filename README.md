@@ -44,15 +44,26 @@ tangerine, red or all colours. **SKIN** switches between them.
 ![Fight night](docs/images/fight-night.png)
 ![Print sheet](docs/images/print-sheet.png)
 
+## The kit builder
+
+Drag sounds from your folder, or out of other kits, onto the arms. Click to hear, reorder, put to one side, save, share.
+
+![The kit builder](docs/images/builder.png)
+
+Kits are single `.kit.zip` files with their samples inside, in Slop Factory's shared format, so they go to and from The Breakery
+and DOWNBEAT. Whatever a kit holds that an octopus can't play is kept, and is still there when it goes back. DAW projects carry their
+samples too.
+
+## Launchpad
+
+Play it, mix it and throw effects from a Novation Launchpad, the Mini [MK3] above all. [How it's laid out](docs/MANUAL.md#launchpad).
+
 ## The mixer
 
 A fader and meter for every arm, three effects to share (echo in time with your DAW, reverb, and parallel compression), and Loop
 Saboteur's output stages, on the whole kit or on one arm at a time.
 
 ![The mixer](docs/images/mixer.png)
-
-Kits are single `.kit.zip` files with their samples inside, in Slop Factory's shared format, so they also open in The Breakery
-and DOWNBEAT. DAW projects carry their samples too.
 
 ## Licence
 
